@@ -229,7 +229,7 @@ const grid = items => items.length ? `<div class="grid">${items.map(card).join('
 // default; other lists newest first. (The names are English keys, translated where they are drawn.)
 const filterGroups = (search) => ({
   len: ['Duration', [['short', 'Under 20 minutes'], ['medium', '20–60 minutes'], ['long', 'Over 1 hour']]],
-  sort: ['Sort by', search ? [['', 'Best match'], ['date', 'Newest'], ['views', 'Most viewed']] : [['', 'Newest'], ['views', 'Most viewed']]],
+  sort: ['Sort by', search ? [['', 'Best match'], ['date', 'Newest'], ['views', 'Most viewed'], ['liked', 'Best liked']] : [['', 'Newest'], ['views', 'Most viewed'], ['liked', 'Best liked']]],
 });
 // the filter parameters of this page that hold a known value; anything else in the address is ignored
 function filterParams(p, keys) {

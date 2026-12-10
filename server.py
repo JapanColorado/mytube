@@ -202,13 +202,15 @@ def parse_dur(iso):
 # latest uploads of suggested channels, playlist entries, YouTube search results, and what Takeout brought in.
 # `upload` is 1 for a video found in a channel's own list of uploads, 0 for one met anywhere else. `lang` is the
 # language YouTube says it is spoken in (two letters), when YouTube says and the video was described with the key.
+# `likes` is its like count (None when hidden or not described with the key), for like_scores().
 SCHEMA = """
 create table if not exists watched(vid text primary key, ts real, src text);
 create table if not exists hidden(vid text primary key, ts real);
 create table if not exists follows(channel text primary key, channel_id text, ts real, checked_ts real,
                                    quiet integer default 0, catalog_ts real);
 create table if not exists videos(vid text primary key, title text, channel text, channel_id text,
-                                  dur integer, published text, upload integer default 0, views integer, lang text);
+                                  dur integer, published text, upload integer default 0, views integer, lang text,
+                                  likes integer);
 create table if not exists playlists(id integer primary key, name text, yt_id text, ts real, yt_seen text,
                                      quiet integer default 0, pin integer default 0);
 create table if not exists items(playlist_id integer, vid text, pos integer, primary key(playlist_id, vid));
@@ -320,9 +322,11 @@ def _init_db(_c):
     if "extra" in _tables and "videos" not in _tables:  # the user's own videos, from when there was a library too
         _c.execute("alter table extra rename to videos")
     _c.executescript(SCHEMA)
-    for _col in ("views integer", "lang text"):
+    for _col in ("views integer", "lang text", "likes integer"):
         if _col.split()[0] not in columns(_c, "videos"):
             _c.execute(f"alter table videos add column {_col}")
+            if _col.startswith("likes"):
+                _c.execute("update follows set catalog_ts=null")  # list the back catalogs again, now with likes
     if "lang" not in columns(_c, "suggest"):
         _c.execute("alter table suggest add column lang text")
     if "yt_seen" not in columns(_c, "playlists"):
@@ -510,6 +514,7 @@ def fetch_video_info(vids):
                              "dur": parse_dur(it["contentDetails"].get("duration")) or 0,
                              "pub": sn["publishedAt"][:10],
                              "views": to_int(it.get("statistics", {}).get("viewCount")),
+                             "likes": to_int(it.get("statistics", {}).get("likeCount")),  # None when hidden
                              "live": sn.get("liveBroadcastContent", "none") != "none",
                              "lang": (sn.get("defaultAudioLanguage") or sn.get("defaultLanguage") or "")[:2].lower() or None,
                              "desc": sn.get("description") or ""}
@@ -522,13 +527,14 @@ def playable(info):
 
 
 def add_video(c, vid, info, upload=0, channel=None, desc=False):
-    """Store a video (or, if known, mark it an upload and refresh its view count). Its description is kept only
-    when asked: most videos are never opened, and an opened one fetches its own."""
-    c.execute("insert into videos(vid, title, channel, channel_id, dur, published, upload, views, lang) "
-              "values(?,?,?,?,?,?,?,?,?) on conflict(vid) do update set upload=max(upload, excluded.upload), "
-              "views=coalesce(excluded.views, views), dur=coalesce(dur, excluded.dur), lang=coalesce(lang, excluded.lang)",
+    """Store a video (or, if known, mark it an upload and refresh its view and like counts). Its description is
+    kept only when asked: most videos are never opened, and an opened one fetches its own."""
+    c.execute("insert into videos(vid, title, channel, channel_id, dur, published, upload, views, lang, likes) "
+              "values(?,?,?,?,?,?,?,?,?,?) on conflict(vid) do update set upload=max(upload, excluded.upload), "
+              "views=coalesce(excluded.views, views), likes=coalesce(excluded.likes, likes), "
+              "dur=coalesce(dur, excluded.dur), lang=coalesce(lang, excluded.lang)",
               (vid, info["title"], channel or info["channel"], info["cid"], info["dur"], info["pub"], upload,
-               info.get("views"), info.get("lang")))
+               info.get("views"), info.get("lang"), info.get("likes")))
     if desc and info.get("desc") is not None:
         c.execute("insert or replace into descs(vid, text, ts) values(?,?,?)", (vid, info["desc"], time.time()))
 
@@ -670,8 +676,9 @@ _catalog_lock = threading.Lock()
 def refresh_catalog():
     """List the older uploads of followed channels (needs the key): up to CATALOG_MAX of each channel's videos,
     newest first, from its "videos" playlist (UULF: no Shorts or live streams; the whole uploads playlist, UU, when
-    there is no such playlist), described by videos.list. Done when a channel is followed and then every
-    CATALOG_EVERY; new uploads come in through the feeds meanwhile. About 2 quota units per 50 videos."""
+    there is no such playlist), described by videos.list (all of them, known ones too, so their view and like counts
+    stay fresh). Done when a channel is followed and then every CATALOG_EVERY; new uploads come in through the
+    feeds meanwhile. About 2 quota units per 50 videos."""
     if not has_key():
         return {"channels": 0, "added": 0, "errors": []}
     added, done, errors = 0, 0, []
@@ -680,7 +687,6 @@ def refresh_catalog():
             due = [(r[0], channel_id_for(c, r[0], r[1])) for r in c.execute(
                 "select channel, channel_id from follows where catalog_ts is null or catalog_ts < ?",
                 (time.time() - CATALOG_EVERY,)).fetchall()]
-            known = {r[0] for r in c.execute("select vid from videos where upload=1")}
 
         def one(f):
             name, cid = f
@@ -691,8 +697,7 @@ def refresh_catalog():
                     vids = yt_playlist_vids("UULF" + cid[2:], CATALOG_MAX)
                 except HTTPException:
                     vids = yt_playlist_vids("UU" + cid[2:], CATALOG_MAX)
-                new = [v for v in vids if v not in known]
-                return name, (fetch_video_info(new) if new else {}), None
+                return name, (fetch_video_info(vids) if vids else {}), None
             except HTTPException as e:
                 return name, None, e.detail
         with ThreadPoolExecutor(4) as ex:
@@ -941,6 +946,30 @@ def playlist_rows(c):
     return pls
 
 
+LIKE_PRIOR_VIEWS = 1000  # a video's like ratio is pulled towards its channel's typical one as if from this many views
+
+
+def like_scores(st):
+    """How well liked each video is for its channel: likes per view, smoothed towards the channel's median ratio
+    (so a video with a few hundred views is not judged on a handful of likes). Within a channel this says which of
+    its videos its viewers liked best, without favouring the ones that went viral. Videos whose like count is
+    hidden or not fetched yet are left out. Returns ({vid: score}, {channel: median ratio})."""
+    raw = defaultdict(dict)
+    for e in st.videos.values():
+        if e.get("likes") is not None and e["views"]:
+            raw[e["channel"]][e["vid"]] = (e["likes"], e["views"])
+    scores, medians = {}, {}
+    for ch, vs in raw.items():
+        rs = sorted(l / v for l, v in vs.values())
+        m = rs[len(rs) // 2]
+        if not m:  # likes hidden or never given: nothing to tell its videos apart by
+            continue
+        medians[ch] = m
+        for vid, (l, v) in vs.items():
+            scores[vid] = (l + m * LIKE_PRIOR_VIEWS) / (v + LIKE_PRIOR_VIEWS)
+    return scores, medians
+
+
 def channel_pull(st):
     """How much the user's own marks lean towards each channel, as a multiplier for sampling weights (0.3 to 4):
     a like counts +1 and a dislike -1, watched videos +0.3 each (1.5 at most), saved ones +0.2 each (1 at most)."""
@@ -1032,13 +1061,19 @@ def build_mix(c, length=""):
                              else tr("From a channel you follow")}
     used |= set(uploads)
 
-    # 3. The back catalogs of followed channels: older videos, sampled by how much they were watched on YouTube
-    #    and how much the user's own likes, watching and saving lean towards the channel; one per channel, and
-    #    none from a channel that already has a recent upload above.
+    # 3. The back catalogs of followed channels: older videos, only the better-liked half of each channel's
+    #    (like_scores(); all of a channel's while none of its like counts are known), sampled by how well liked
+    #    they are and how much the user's own likes, watching and saving lean towards the channel; one per
+    #    channel, and none from a channel that already has a recent upload above.
     pull = channel_pull(st)
-    old = [e for e in mine if e["vid"] not in used and (e["published"] or "") < recent]
-    ranked = sorted(old, key=lambda e: rnd(seed + "ca", e["vid"]) ** (
-        1 / (math.log10((e["views"] or 0) + 10) ** 2 * pull.get(e["channel"], 1.0))), reverse=True)
+    liked, median = like_scores(st)
+
+    def catalog_weight(e):
+        m = median.get(e["channel"])
+        return pull.get(e["channel"], 1.0) * (1.0 if m is None else (liked[e["vid"]] / m) ** 2)
+    old = [e for e in mine if e["vid"] not in used and (e["published"] or "") < recent
+           and (e["channel"] not in median or liked.get(e["vid"], 0) >= median[e["channel"]])]
+    ranked = sorted(old, key=lambda e: rnd(seed + "ca", e["vid"]) ** (1 / catalog_weight(e)), reverse=True)
     catalog = []
     for e in ranked:
         if len(catalog) >= HOME_CATALOG:
@@ -1169,7 +1204,8 @@ def respell(toks, st):
 @app.get("/api/videos")
 def videos(q: str = "", len: str = "", channel: str = "", unwatched: int = 0, page: int = 1, sort: str = ""):
     """A search of the user's own videos (q), a channel's page (every video of it the app knows), or, with neither,
-    all of the user's own videos. Newest first, or best match first for a search; sort "date" or "views"."""
+    all of the user's own videos. Newest first, or best match first for a search; sort "date", "views" or "liked"
+    (likes per view, like_scores(); videos without a like count last)."""
     q = "" if channel else q.strip()[:200]
     with db() as c:
         st = snapshot(c)
@@ -1204,6 +1240,9 @@ def videos(q: str = "", len: str = "", channel: str = "", unwatched: int = 0, pa
     hits.sort(key=lambda vid: st.videos[vid]["published"] or "", reverse=True)
     if sort == "views":
         hits.sort(key=lambda vid: st.videos[vid]["views"] or 0, reverse=True)
+    elif sort == "liked":
+        liked = like_scores(st)[0]
+        hits.sort(key=lambda vid: liked.get(vid, -1), reverse=True)
     elif toks and sort != "date":  # a search: best match first
         hits.sort(key=lambda vid: rel[vid], reverse=True)
 
