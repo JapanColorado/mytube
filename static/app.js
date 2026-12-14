@@ -1298,7 +1298,7 @@ async function route() {
   const [path, qs = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const p = Object.fromEntries(new URLSearchParams(qs));
   const [name, ...rest] = path.split('/');
-  const tab = { '': 'mix', discover: 'discover', channel: 'following', following: 'following', playlists: 'playlists', playlist: 'playlists', library: 'library', history: 'library', liked: 'library', review: 'review', setup: 'setup' }[name];
+  const tab = { '': 'mix', discover: 'discover', channel: 'following', following: 'following', playlists: 'playlists', playlist: 'playlists', library: 'library', review: 'review', setup: 'setup' }[name];
   document.querySelectorAll('#side .nav a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   $('#search input').value = name === 'browse' ? (p.q || '') : '';
   try {
@@ -1311,9 +1311,7 @@ async function route() {
     else if (name === 'playlists') await pagePlaylists();
     else if (name === 'playlist') await pagePlaylist(arg);
     else if (name === 'library') await pageLibrary(arg);
-    else if (name === 'history') await pageLibrary('');      // older addresses
-    else if (name === 'liked') await pageLibrary('liked');
-    else if (['discover', 'foryou', 'explore', 'categories'].includes(name)) await pageDiscover();   // (and older addresses)
+    else if (name === 'discover') await pageDiscover();
     else if (name === 'review') await pageReview();
     else if (name === 'done') await pageDone();
     else if (name === 'setup') pageSetup();

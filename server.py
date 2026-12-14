@@ -38,7 +38,6 @@ ytkey.load()  # env var, else (on the laptop) the login keyring
 ROOT = Path(__file__).parent
 DATA = Path(os.environ.get("PT_DATA") or ROOT)  # the user's state; /app/data on the server
 I18N = ROOT / "i18n"  # <lang>.json: the translation of a language profile's menus (English source -> translation)
-OLD_META = DATA / "youtube_meta.jsonl"  # left by the old video library; read once by migrate_library()
 PORT = int(os.environ.get("PT_PORT") or 8780)  # the local copy (not 8765: AnkiConnect has that one)
 
 if __name__ == "__main__":
@@ -280,47 +279,9 @@ def columns(c, table):
     return {r[1] for r in c.execute(f"pragma table_info({table})")}
 
 
-def migrate_library(c):
-    """Until December 2026 the app was built around a fixed library of videos recommended on Hacker News, shipped
-    beside the code, and the user's own videos were "extras" next to it. The library is gone and every video is a
-    row of `videos`. Library videos that the user had saved, watched, rated, hidden or started get their row here,
-    once, from the metadata cache the library left in the data folder (youtube_meta.jsonl: raw videos.list items).
-    Under a followed channel's id they take the name it is followed by, so they count as its videos."""
-    if kv_get(c, "library_gone"):
-        return
-    if OLD_META.exists():
-        need = set()
-        for t in ("items", "watched", "ratings", "hidden", "progress"):
-            need |= {r[0] for r in c.execute(f"select vid from {t}")}
-        need -= {r[0] for r in c.execute("select vid from videos")}
-        by_cid = {r[1]: r[0] for r in c.execute("select channel, channel_id from follows where channel_id is not null")}
-        for line in open(OLD_META, encoding="utf-8"):
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue
-            it = r.get("item")
-            if r.get("vid") not in need or not it or it.get("status", {}).get("privacyStatus") == "private":
-                continue
-            sn = it.get("snippet", {})
-            c.execute("insert or ignore into videos(vid, title, channel, channel_id, dur, published, upload, views) "
-                      "values(?,?,?,?,?,?,0,?)",
-                      (r["vid"], sn.get("title") or r["vid"], by_cid.get(sn.get("channelId")) or sn.get("channelTitle") or "",
-                       sn.get("channelId"), parse_dur(it.get("contentDetails", {}).get("duration")),
-                       (sn.get("publishedAt") or "")[:10], to_int(it.get("statistics", {}).get("viewCount"))))
-            if sn.get("description"):
-                c.execute("insert or ignore into descs(vid, text, ts) values(?,?,?)", (r["vid"], sn["description"], time.time()))
-    for t in ("topics",):  # "more / less of this topic", which only the library's topics had
-        c.execute(f"drop table if exists {t}")
-    kv_set(c, "library_gone", 1)
-
-
 def _init_db(_c):
     """Create or bring up to date the database of the current profile (db() does, on a profile's first use)."""
     _c.row_factory = sqlite3.Row
-    _tables = {r[0] for r in _c.execute("select name from sqlite_master where type='table'")}
-    if "extra" in _tables and "videos" not in _tables:  # the user's own videos, from when there was a library too
-        _c.execute("alter table extra rename to videos")
     _c.executescript(SCHEMA)
     for _col in ("views integer", "lang text", "likes integer"):
         if _col.split()[0] not in columns(_c, "videos"):
@@ -343,14 +304,6 @@ def _init_db(_c):
     for _t in ("watched", "ratings"):  # src='takeout' marks rows that came from a Takeout import, so it can be undone
         if "src" not in columns(_c, _t):
             _c.execute(f"alter table {_t} add column src text")
-    # Until December 2026 each device kept its own state.db and sync.py carried changes between them through
-    # Syncthing. There is one state.db now, on the server; drop what sync.py left in it.
-    for (_name,) in _c.execute("select name from sqlite_master where type='trigger' and name like 'sync\\_%' escape '\\'").fetchall():
-        _c.execute(f"drop trigger {_name}")
-    for _t in ("sync_ctl", "sync_out", "sync_seen", "sync_in"):
-        _c.execute(f"drop table if exists {_t}")
-    if not PROFILE.get():
-        migrate_library(_c)
 
 
 with db():  # the default profile's, at startup
@@ -358,7 +311,7 @@ with db():  # the default profile's, at startup
 
 
 def new_pid():
-    """A random playlist id (from when two devices handed out ids independently; kept so old ids stay valid)."""
+    """A random playlist id, like the existing ones."""
     return secrets.randbelow(2 ** 40) + 2 ** 20
 
 
