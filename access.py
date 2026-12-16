@@ -8,11 +8,17 @@ container another way.
 Off unless PT_ACCESS_TEAM (the team domain, e.g. shrill-water-4ebd.cloudflareaccess.com) and PT_ACCESS_AUD
 (the Access application's audience tag) are set, so the local copy at 127.0.0.1 needs neither. PT_ACCESS_EMAILS,
 comma separated, optionally narrows it to those accounts.
+
+PT_INTERNAL_TOKEN (at least 32 characters) lets in a request whose X-PT-Internal-Token header carries it, with no
+Access token: Claude's MCP container (mcp-home, on the same Docker network) calls the API this way. Requests from
+outside still pass the Access login at Cloudflare first, since the hostname's Access application stays in front.
 """
+import hmac
 import os
 from functools import lru_cache
 
 HEADER = "Cf-Access-Jwt-Assertion"
+INTERNAL_HEADER = "X-PT-Internal-Token"
 
 
 def team_url():
@@ -36,6 +42,9 @@ def _jwks(url):
 def check(headers):
     """None when the request may proceed, else why it is refused. Fails closed."""
     if not configured():
+        return None
+    internal = (os.environ.get("PT_INTERNAL_TOKEN") or "").strip()
+    if len(internal) >= 32 and hmac.compare_digest((headers.get(INTERNAL_HEADER) or "").encode(), internal.encode()):
         return None
     token = headers.get(HEADER)
     if not token:

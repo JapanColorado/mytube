@@ -5,8 +5,8 @@
 #
 # Nothing is published on the host: cloudflared, on the same `edge` network, forwards https://yt.russelldwhite.com to
 # http://personaltube-web:8000, behind a Cloudflare Access login that the server checks too (access.py).
-# Run this from the checkout, next to .env (YOUTUBE_API_KEY, PT_ACCESS_TEAM, PT_ACCESS_AUD, PT_ACCESS_EMAILS) and
-# data/ (state.db), which stay on the host.
+# Run this from the checkout, next to .env (YOUTUBE_API_KEY, PT_ACCESS_TEAM, PT_ACCESS_AUD, PT_ACCESS_EMAILS,
+# PT_INTERNAL_TOKEN) and data/ (state.db), which stay on the host.
 services:
   web:
     build: .

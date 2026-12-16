@@ -1105,7 +1105,8 @@ def boot():
                 "imported": {t: c.execute(f"select count(*) from {t} where src='takeout'").fetchone()[0]
                              for t in ("watched", "ratings")},
                 "follows": [{"name": n, "new": new_by[n]} for n in sorted(st.follows, key=str.lower)],
-                "playlists": pls, "today": date.today().isoformat(), "tally": today_tally(c)}
+                "playlists": pls, "today": date.today().isoformat(), "tally": today_tally(c),
+                "profiles": {k: v["english"] for k, v in profiles().items()}}
 
 
 @app.get("/api/mix")
@@ -1569,6 +1570,19 @@ def cards(payload: dict = Body(default={})):
     return {"items": [card(v, st) for v in vids if st.available(v)]}
 
 
+@app.post("/api/learn")
+def learn(payload: dict = Body(default={})):
+    """Make videos known by id, so that saving, rating or opening them works like for any other (for Claude's MCP
+    tools, which may name videos found elsewhere). Needs the API key for videos not known yet (1 quota unit per 50).
+    "unavailable": YouTube would not describe them (deleted or private); "unknown": not known and no key."""
+    vids = list(dict.fromkeys(v for v in payload.get("vids") or [] if isinstance(v, str) and re.fullmatch(r"[\w-]{11}", v)))[:200]
+    with db() as c:
+        dead = learn_videos(c, vids) if has_key() else set()
+        known = {r[0] for r in c.execute("select vid from videos")}
+    return {"known": [v for v in vids if v in known], "unavailable": sorted(dead),
+            "unknown": [v for v in vids if v not in known and v not in dead]}
+
+
 @app.get("/api/history")
 def history():
     with db() as c:
@@ -1990,6 +2004,29 @@ def playlist_pin(pid: int, payload: dict = Body(...)):
         c.execute("update playlists set pin=? where id=?", (pin, pid))
         if pin:
             c.execute("update playlists set quiet=0 where id=? and quiet=1", (pid,))
+    return {"ok": True}
+
+
+@app.post("/api/playlists/{pid}/rename")
+def playlist_rename(pid: int, payload: dict = Body(...)):
+    name = (payload.get("name") or "").strip()[:120]
+    if not name:
+        raise HTTPException(400, tr("Give the playlist a name"))
+    with db() as c:
+        if not c.execute("update playlists set name=? where id=?", (name, pid)).rowcount:
+            raise HTTPException(404, tr("No such playlist"))
+    return {"ok": True}
+
+
+@app.post("/api/playlists/{pid}/order")
+def playlist_order(pid: int, payload: dict = Body(...)):
+    """Reorder a playlist at once: the videos listed come first, in that order; the others follow in their order."""
+    with db() as c:
+        if not c.execute("select 1 from playlists where id=?", (pid,)).fetchone():
+            raise HTTPException(404, tr("No such playlist"))
+        vids = [r[0] for r in c.execute("select vid from items where playlist_id=? order by pos", (pid,))]
+        first = [v for v in dict.fromkeys(x for x in payload.get("vids") or [] if isinstance(x, str)) if v in vids]
+        set_items(c, pid, first + [v for v in vids if v not in first])
     return {"ok": True}
 
 
