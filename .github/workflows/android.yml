@@ -1,5 +1,5 @@
 # Every push to main that passes the checks publishes a GitHub release with a signed APK per language
-# profile (personaltube-<version>.apk, personaltube-<lang>-<version>.apk; see build.gradle.kts), which
+# profile (mytube-<version>.apk, mytube-<lang>-<version>.apk; see build.gradle.kts), which
 # Obtainium on the phone installs as updates, one app entry per APK (each filtered to its own name).
 # PRs and docs-only pushes just run the checks.
 # Only android/ is built into the APK: the app shows the pages of the server on the VPS
@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  APP: personaltube
+  APP: mytube
   # SHA-256 of the signing certificate on the installed app. A mismatch means the phone
   # would reject the update, so the release step refuses to publish.
   EXPECTED_CERT_SHA256: d7f4bc7b1ac1c17cfb0e560b4ba87ad858436af6de60f1b034b93ce4e7ac5ed7

@@ -1,4 +1,4 @@
-package dev.russell.personaltube
+package dev.russell.mytube
 
 import android.content.Context
 import android.content.Intent
@@ -12,7 +12,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * The PersonalTube server on the VPS (https://yt.russelldwhite.com, behind Cloudflare Access), as the app's own Kotlin code
+ * The MyTube server on the VPS (https://yt.russelldwhite.com, behind Cloudflare Access), as the app's own Kotlin code
  * reaches it: the player's SponsorBlock lookups and its watch reports. Calls carry the WebView's cookies, so the
  * Access login made in the page counts here too. An expired login answers with a redirect or an HTML login page, so
  * only a 2xx JSON answer counts as an answer.
@@ -45,7 +45,7 @@ object Server {
     fun profileOf(path: String): String =
         languages.map { "/$it" }.firstOrNull { path == it || path.startsWith("$it/") }.orEmpty()
 
-    /** The appId of a profile's app: "/ja" -> dev.russell.personaltube.ja (+ ".debug" in a debug build). */
+    /** The appId of a profile's app: "/ja" -> dev.russell.mytube.ja (+ ".debug" in a debug build). */
     fun appOf(profile: String): String =
         BuildConfig.APP_ID + profile.replace('/', '.') + if (BuildConfig.DEBUG) ".debug" else ""
 

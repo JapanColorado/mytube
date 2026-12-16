@@ -11,10 +11,10 @@
 
     <!-- the other language profiles' apps (build.gradle.kts), which a link to their pages opens -->
     <queries>
-        <package android:name="dev.russell.personaltube" />
-        <package android:name="dev.russell.personaltube.debug" />
-        <package android:name="dev.russell.personaltube.ja" />
-        <package android:name="dev.russell.personaltube.ja.debug" />
+        <package android:name="dev.russell.mytube" />
+        <package android:name="dev.russell.mytube.debug" />
+        <package android:name="dev.russell.mytube.ja" />
+        <package android:name="dev.russell.mytube.ja.debug" />
     </queries>
 
     <application

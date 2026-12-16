@@ -1,4 +1,4 @@
-"""PersonalTube: a personal video front page that works for the viewer.  Run with:  pixi run start
+"""MyTube: a personal video front page that works for the viewer.  Run with:  pixi run start
 
 The live copy runs on the VPS behind Cloudflare Access (compose.yml); `pixi run start` runs a local one to work on."""
 import contextvars
@@ -44,7 +44,7 @@ if __name__ == "__main__":
     # The launcher for working on the code. uvicorn imports this file again as "server" in a worker process and
     # restarts that worker whenever a .py file here changes, so the launcher itself stops here.
     # The server's container runs uvicorn directly, without reload (Dockerfile).
-    print(f"\n  PersonalTube is at  http://127.0.0.1:{PORT}  (restarts itself when the code changes)\n")
+    print(f"\n  MyTube is at  http://127.0.0.1:{PORT}  (restarts itself when the code changes)\n")
     # (not the Python files of the pixi environment and of Android builds: a build must not restart the server)
     uvicorn.run("server:app", host="127.0.0.1", port=PORT, log_level="warning", reload=True, reload_dirs=[str(ROOT)],
                 reload_excludes=[str(ROOT / d) for d in (".pixi", "android") if (ROOT / d).is_dir()])
@@ -528,7 +528,7 @@ def feed_uploads(cid):
     last = None
     for q in (f"playlist_id=UULF{cid[2:]}", f"channel_id={cid}"):
         req = urllib.request.Request(f"https://www.youtube.com/feeds/videos.xml?{q}",
-                                     headers={"User-Agent": "Mozilla/5.0 (PersonalTube)"})
+                                     headers={"User-Agent": "Mozilla/5.0 (MyTube)"})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 root = ET.fromstring(r.read())
@@ -1076,7 +1076,7 @@ def build_mix(c, length=""):
 
 # ---------------------------------------------------------------- API
 
-app = FastAPI(title="PersonalTube")
+app = FastAPI(title="MyTube")
 
 
 @app.middleware("http")

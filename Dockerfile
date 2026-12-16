@@ -1,4 +1,4 @@
-# The server copy of PersonalTube (https://yt.russelldwhite.com), run by compose.yml on the VPS.
+# The server copy of MyTube (https://yt.russelldwhite.com), run by compose.yml on the VPS.
 # Build stage: pixi resolves the locked environment. Final stage: that environment and the code.
 FROM ghcr.io/prefix-dev/pixi:0.72.0-bookworm-slim AS build
 WORKDIR /app

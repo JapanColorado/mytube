@@ -1,4 +1,4 @@
-package dev.russell.personaltube
+package dev.russell.mytube
 
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody

@@ -1230,13 +1230,13 @@ function pageSetup() {
     <details class="howto"><summary>${T('How to get a key')}</summary>
     <ol class="steps">
       <li>${T('Open {site} and sign in.', { site: ext('https://console.cloud.google.com/', 'console.cloud.google.com') })}</li>
-      <li>${T('Top bar → project picker → {new} (any name, e.g. "personaltube").', { new: b('New project') })}</li>
+      <li>${T('Top bar → project picker → {new} (any name, e.g. "mytube").', { new: b('New project') })}</li>
       <li>${T('{library}, search {api}, click {enable}.', { library: b('APIs &amp; Services &rarr; Library'), api: b('YouTube Data API v3'), enable: b('Enable') })}</li>
       <li>${T('{path}. Copy the key.', { path: b('APIs &amp; Services &rarr; Credentials &rarr; Create credentials &rarr; API key') })}</li>
       <li>${T('Click the new key → {path} → Save.', { path: b('API restrictions &rarr; Restrict key &rarr; YouTube Data API v3') })}</li>
-      <li>${T("Put it in the server's {env} as {line}, then restart it with {cmd} in {dir} there.", { env: c('~/personaltube/.env'), line: c('YOUTUBE_API_KEY=…'), cmd: c('docker compose up -d'), dir: c('~/personaltube') })}</li>
+      <li>${T("Put it in the server's {env} as {line}, then restart it with {cmd} in {dir} there.", { env: c('~/mytube/.env'), line: c('YOUTUBE_API_KEY=…'), cmd: c('docker compose up -d'), dir: c('~/mytube') })}</li>
       <li>${T('For the local copy on the laptop ({cmd}), keep it in the login keyring instead:', { cmd: c('pixi run start') })}
-        <pre>secret-tool store --label="PersonalTube YouTube API key" service personaltube name YOUTUBE_API_KEY</pre></li>
+        <pre>secret-tool store --label="MyTube YouTube API key" service mytube name YOUTUBE_API_KEY</pre></li>
     </ol>
     <p class="fine">${T("Free quota is 10,000 units a day. Checking uploads costs about 1 unit per 50 new videos, twice a day at most; listing a followed channel's older videos about 20 units, once a month; suggestions about 1 unit per followed channel, once a week; a search 100 units.")}</p></details>
 
@@ -1324,7 +1324,7 @@ async function route() {
   if (my !== routeSeq) return;
   document.body.classList.remove('loading');
   const title = pageTitle || (TITLES[routeName()] && t(TITLES[routeName()]));
-  document.title = title ? `${title} · PersonalTube` : 'PersonalTube';
+  document.title = title ? `${title} · MyTube` : 'MyTube';
   dearrow();
 }
 
@@ -2101,5 +2101,5 @@ window.addEventListener('hashchange', async () => {
       if (Object.values(d.jobs).some(j => j.state !== 'error')) dlWatch();
     }
     await route();
-  } catch (e) { main(`<p class="note err">${T('Could not reach the PersonalTube server: {why}', { why: e.message })}</p>`); }
+  } catch (e) { main(`<p class="note err">${T('Could not reach the MyTube server: {why}', { why: e.message })}</p>`); }
 })();

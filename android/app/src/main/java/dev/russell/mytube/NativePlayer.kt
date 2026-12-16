@@ -1,4 +1,4 @@
-package dev.russell.personaltube
+package dev.russell.mytube
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -47,7 +47,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The phone's video player: what YouTube ReVanced adds to YouTube, in PersonalTube's look. It plays streams found by
+ * The phone's video player: what YouTube ReVanced adds to YouTube, in MyTube's look. It plays streams found by
  * NewPipeExtractor (or a downloaded file) in Media3, so there are no ads and it keeps playing in the background, in
  * picture in picture and with the screen off; it skips SponsorBlock segments as set in Settings; and it has a
  * quality and speed menu, a sound-only mode, double-tap to seek and swipes for brightness and volume.

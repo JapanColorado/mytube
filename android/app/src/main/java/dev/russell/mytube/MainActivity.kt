@@ -1,4 +1,4 @@
-package dev.russell.personaltube
+package dev.russell.mytube
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -49,7 +49,7 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * The app: a WebView showing the PersonalTube pages from the server on the VPS (Server.origin, behind Cloudflare
+ * The app: a WebView showing the MyTube pages from the server on the VPS (Server.origin, behind Cloudflare
  * Access; the login, by a code emailed to the owner, happens in the WebView too), with a few things only the phone
  * can do. Videos play in the app's own player (NativePlayer), which sits above the page while one plays, and fills
  * the screen in landscape or picture in picture. Downloads stay on the phone (Downloads). When the server cannot be
@@ -236,7 +236,7 @@ class MainActivity : Activity() {
         fun label(s: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply {
             text = s; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD
         }
-        list.addView(label("Can't reach PersonalTube", 22f, bold = true))
+        list.addView(label("Can't reach MyTube", 22f, bold = true))
         list.addView(label("No connection to the server. Downloaded videos still play.", 14f, muted).apply { setPadding(0, dp(6), 0, dp(12)) })
         list.addView(Button(this).apply {
             text = "Try again"; isAllCaps = false; setTextColor(Color.BLACK)

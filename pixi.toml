@@ -1,5 +1,5 @@
 [workspace]
-name = "personaltube"
+name = "mytube"
 channels = ["conda-forge"]
 platforms = ["linux-64"]
 
@@ -19,5 +19,5 @@ pull-state = { cmd = "bash scripts/pull_state.sh", description = "Replace the lo
 # Releases come from CI, see .github/workflows/android.yml.
 apk = { cmd = "./gradlew assembleDebug", cwd = "android", description = "Build the debug APKs (one per language profile)" }
 install-debug = { cmd = "./gradlew installEnDebug installJaDebug", cwd = "android", description = "Build and install the debug APKs on every connected adb device (set ANDROID_SERIAL)" }
-run-debug = { cmd = "adb shell am start -n dev.russell.personaltube.debug/dev.russell.personaltube.MainActivity", depends-on = ["install-debug"], description = "Install the debug APKs and launch the English one" }
+run-debug = { cmd = "adb shell am start -n dev.russell.mytube.debug/dev.russell.mytube.MainActivity", depends-on = ["install-debug"], description = "Install the debug APKs and launch the English one" }
 check = { cmd = "./gradlew lintEnDebug lintJaDebug --continue", cwd = "android", description = "What CI checks before a release" }

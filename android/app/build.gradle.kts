@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// The app is a WebView showing the pages of the PersonalTube server on the VPS (https://yt.russelldwhite.com, behind
+// The app is a WebView showing the pages of the MyTube server on the VPS (https://yt.russelldwhite.com, behind
 // Cloudflare Access), plus a native video player (NewPipeExtractor finds the streams, Media3 plays them; see
 // NativePlayer.kt), native downloads, and an offline screen that plays them. Changes to the server or the pages
 // reach the phone with the next deploy, without a new build.
@@ -22,11 +22,11 @@ val gitCommitCount: Int = runCatching {
 // original appId, and every language here gets one with the appId suffix ".<lang>". A link to another profile's pages
 // opens that profile's app (MainActivity). A new language needs its flavor's res/ (src/<lang>/res: name, icon colour)
 // and its two appIds in AndroidManifest.xml's <queries>.
-val appId = "dev.russell.personaltube"  // fixed: tooling outside this repository (Bulwark rules) refers to the app by this name
+val appId = "dev.russell.mytube"  // tooling outside this repository (Bulwark rules) refers to the app by this name
 val languages = listOf("ja")
 
 android {
-    namespace = "dev.russell.personaltube"
+    namespace = "dev.russell.mytube"
     compileSdk = 35
 
     defaultConfig {

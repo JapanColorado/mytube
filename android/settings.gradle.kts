@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PersonalTube"
+rootProject.name = "MyTube"
 include(":app")

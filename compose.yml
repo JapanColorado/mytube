@@ -1,17 +1,17 @@
-# The server copy of PersonalTube, reached only through the Cloudflare Tunnel (see ../server/README.md):
+# The server copy of MyTube, reached only through the Cloudflare Tunnel (see ../server/README.md):
 #
 #   docker network create edge        # once; shared with the cloudflared container
 #   docker compose up -d --build
 #
 # Nothing is published on the host: cloudflared, on the same `edge` network, forwards https://yt.russelldwhite.com to
-# http://personaltube-web:8000, behind a Cloudflare Access login that the server checks too (access.py).
+# http://mytube-web:8000, behind a Cloudflare Access login that the server checks too (access.py).
 # Run this from the checkout, next to .env (YOUTUBE_API_KEY, PT_ACCESS_TEAM, PT_ACCESS_AUD, PT_ACCESS_EMAILS,
 # PT_INTERNAL_TOKEN) and data/ (state.db), which stay on the host.
 services:
   web:
     build: .
-    image: personaltube
-    container_name: personaltube-web
+    image: mytube
+    container_name: mytube-web
     restart: unless-stopped
     init: true  # so the container stops promptly on SIGTERM
     # Your user on the host, so the files in data/ keep their owner.

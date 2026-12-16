@@ -1,4 +1,4 @@
-package dev.russell.personaltube
+package dev.russell.mytube
 
 import android.app.PendingIntent
 import android.content.Context

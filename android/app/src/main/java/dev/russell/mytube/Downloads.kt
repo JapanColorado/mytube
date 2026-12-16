@@ -1,4 +1,4 @@
-package dev.russell.personaltube
+package dev.russell.mytube
 
 import android.app.Notification
 import android.app.NotificationChannel

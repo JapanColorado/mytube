@@ -1,4 +1,4 @@
-# PersonalTube
+# MyTube
 
 A personal YouTube front page that is on your side rather than YouTube's. The channels you follow and your own playlists come first, suggestions are few and explained, and the player is built to end instead of keeping you watching. It's a single-user web app (FastAPI and plain JavaScript) that runs on my own small server behind a login, with an Android app that shows the same pages and adds a native player, downloads and an offline list of them.
 
