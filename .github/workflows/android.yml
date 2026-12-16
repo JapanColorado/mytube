@@ -1,5 +1,7 @@
-# Every push to main that passes the checks publishes a signed APK as a GitHub release, which
-# Obtainium on the phone installs as an update. PRs and docs-only pushes just run the checks.
+# Every push to main that passes the checks publishes a GitHub release with a signed APK per language
+# profile (personaltube-<version>.apk, personaltube-<lang>-<version>.apk; see build.gradle.kts), which
+# Obtainium on the phone installs as updates, one app entry per APK (each filtered to its own name).
+# PRs and docs-only pushes just run the checks.
 # Only android/ is built into the APK: the app shows the pages of the server on the VPS
 # (https://yt.russelldwhite.com), so changes to server.py, static/ or the library need a deploy, not a release.
 name: Android
@@ -51,7 +53,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Checks
-        run: ./gradlew lintDebug --continue
+        run: ./gradlew lintEnDebug lintJaDebug --continue
 
       - name: Upload reports
         if: failure()
@@ -82,7 +84,7 @@ jobs:
             echo "keyPassword=$KEY_PASSWORD"
           } > keystore.properties
 
-      - name: Build release APK
+      - name: Build release APKs
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: ./gradlew assembleRelease
 
@@ -93,24 +95,30 @@ jobs:
         run: |
           # Newest build-tools that actually ships apksigner (preview dirs may not).
           bt="$(for d in $(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V); do [ -x "$d/apksigner" ] && echo "${d%/}"; done | tail -n1)"
-          apk="app/build/outputs/apk/release/app-release.apk"
-          echo "build-tools: $bt, APK: $apk"
-          certs="$("$bt/apksigner" verify --print-certs "$apk" 2>&1)" || { echo "$certs"; exit 1; }
-          echo "$certs" | grep -v '^WARNING'
-          # Output format varies by build-tools ("Signer #1 certificate ..." vs "V2 Signer: certificate ...");
-          # every signer listed must be the expected one.
-          digest="$(grep -oE 'certificate SHA-256 digest: [0-9a-f]{64}' <<<"$certs" | awk '{print $NF}' | sort -u)"
-          if [ "$digest" != "$EXPECTED_CERT_SHA256" ]; then
-            echo "::error::APK is signed with $digest, expected $EXPECTED_CERT_SHA256"
-            exit 1
-          fi
-          version="$("$bt/aapt2" dump badging "$apk" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")"
+          echo "build-tools: $bt"
+          # One APK per flavor: en keeps the plain name the original Obtainium entry knows, the others get theirs.
+          outs=()
+          for apk in app/build/outputs/apk/*/release/app-*-release.apk; do
+            flavor="$(basename "$(dirname "$(dirname "$apk")")")"
+            certs="$("$bt/apksigner" verify --print-certs "$apk" 2>&1)" || { echo "$certs"; exit 1; }
+            echo "$apk:"; echo "$certs" | grep -v '^WARNING'
+            # Output format varies by build-tools ("Signer #1 certificate ..." vs "V2 Signer: certificate ...");
+            # every signer listed must be the expected one.
+            digest="$(grep -oE 'certificate SHA-256 digest: [0-9a-f]{64}' <<<"$certs" | awk '{print $NF}' | sort -u)"
+            if [ "$digest" != "$EXPECTED_CERT_SHA256" ]; then
+              echo "::error::$apk is signed with $digest, expected $EXPECTED_CERT_SHA256"
+              exit 1
+            fi
+            version="$("$bt/aapt2" dump badging "$apk" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")"
+            if [ "$flavor" = en ]; then out="$RUNNER_TEMP/$APP-$version.apk"; else out="$RUNNER_TEMP/$APP-$flavor-$version.apk"; fi
+            cp "$apk" "$out"
+            outs+=("$out")
+          done
+          [ "${#outs[@]}" -ge 2 ] || { echo "::error::expected an APK per language profile, got ${#outs[@]}"; exit 1; }
           tag="android-v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; nothing to publish"
             exit 0
           fi
-          out="$RUNNER_TEMP/$APP-$version.apk"
-          cp "$apk" "$out"
-          gh release create "$tag" "$out" --target "$GITHUB_SHA" --title "$APP $version" --generate-notes
+          gh release create "$tag" "${outs[@]}" --target "$GITHUB_SHA" --title "$APP $version" --generate-notes
           echo "Published $tag" >> "$GITHUB_STEP_SUMMARY"

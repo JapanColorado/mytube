@@ -17,19 +17,44 @@ val gitCommitCount: Int = runCatching {
         .standardOutput.asText.get().trim().toInt()
 }.getOrElse { if (System.getenv("CI") != null) throw GradleException("git rev-list failed in CI; refusing to build version 1", it) else 1 }
 
+// Each language profile of the server (i18n/<lang>.json, served at /<lang>/) is its own app, a build flavor locked to that
+// profile, so the phone (and Bulwark) count the time in each apart: "en" is the default profile at / and keeps the
+// original appId, and every language here gets one with the appId suffix ".<lang>". A link to another profile's pages
+// opens that profile's app (MainActivity). A new language needs its flavor's res/ (src/<lang>/res: name, icon colour)
+// and its two appIds in AndroidManifest.xml's <queries>.
+val appId = "dev.russell.personaltube"  // fixed: tooling outside this repository (Bulwark rules) refers to the app by this name
+val languages = listOf("ja")
+
 android {
     namespace = "dev.russell.personaltube"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.russell.personaltube"  // fixed: tooling outside this repository refers to the app by this name
+        applicationId = appId
         minSdk = 30
         targetSdk = 34
         // Every push to main that changes the app publishes a release (.github/workflows/android.yml), so the version
         // tracks the commit count. Bump the base versionName by hand for notable changes.
         versionCode = gitCommitCount
-        versionName = "2.1.$gitCommitCount"
+        versionName = "2.2.$gitCommitCount"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        buildConfigField("String", "APP_ID", "\"$appId\"")
+        buildConfigField("String", "LANGUAGES", "\"${languages.joinToString(",")}\"")
+    }
+
+    flavorDimensions += "profile"
+    productFlavors {
+        create("en") {
+            dimension = "profile"
+            buildConfigField("String", "PROFILE", "\"\"")
+        }
+        languages.forEach { lang ->
+            create(lang) {
+                dimension = "profile"
+                applicationIdSuffix = ".$lang"
+                buildConfigField("String", "PROFILE", "\"/$lang\"")
+            }
+        }
     }
 
     // Release signing: gitignored keystore.properties (storeFile, storePassword, keyAlias, keyPassword), written by CI

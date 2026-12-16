@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Japanese profile's app (the "ja" flavor, build.gradle.kts): its own name and icon colour, so the launcher,
+     Android's usage figures and Bulwark tell it from the English one. -->
+<resources>
+    <string name="app_name">マイチューブ</string>
+    <color name="brand">#BC002D</color>
+</resources>

@@ -15,8 +15,9 @@ start = { cmd = "python server.py", description = "Run a local copy at http://12
 deploy = { cmd = "git push server main", description = "Deploy to the VPS: its post-receive hook rebuilds and restarts the container" }
 backup = { cmd = "bash scripts/pull_server_backup.sh", description = "Pull a consistent copy of the server's state.db into server-backup/" }
 pull-state = { cmd = "bash scripts/pull_state.sh", description = "Replace the local state.db with a fresh copy of the server's, to work against" }
-# Android (the .debug appId installs next to the released app). Releases come from CI, see .github/workflows/android.yml.
-apk = { cmd = "./gradlew assembleDebug", cwd = "android", description = "Build the debug APK" }
-install-debug = { cmd = "./gradlew installDebug", cwd = "android", description = "Build and install the debug APK on every connected adb device (set ANDROID_SERIAL)" }
-run-debug = { cmd = "adb shell am start -n dev.russell.personaltube.debug/dev.russell.personaltube.MainActivity", depends-on = ["install-debug"], description = "Install the debug APK and launch it" }
-check = { cmd = "./gradlew lintDebug --continue", cwd = "android", description = "What CI checks before a release" }
+# Android (the .debug appIds install next to the released apps). One app per language profile: flavors en and ja.
+# Releases come from CI, see .github/workflows/android.yml.
+apk = { cmd = "./gradlew assembleDebug", cwd = "android", description = "Build the debug APKs (one per language profile)" }
+install-debug = { cmd = "./gradlew installEnDebug installJaDebug", cwd = "android", description = "Build and install the debug APKs on every connected adb device (set ANDROID_SERIAL)" }
+run-debug = { cmd = "adb shell am start -n dev.russell.personaltube.debug/dev.russell.personaltube.MainActivity", depends-on = ["install-debug"], description = "Install the debug APKs and launch the English one" }
+check = { cmd = "./gradlew lintEnDebug lintJaDebug --continue", cwd = "android", description = "What CI checks before a release" }

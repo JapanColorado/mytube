@@ -39,6 +39,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -85,10 +86,11 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)  // start() reads it
         if (BuildConfig.DEBUG && intent.hasExtra("server")) {  // a debug build pointed at another server
             Server.init(applicationContext, intent)
             retry()
-        }
+        } else if (intent.hasExtra(EXTRA_PATH)) retry()
     }
 
     override fun onResume() {
@@ -111,6 +113,29 @@ class MainActivity : Activity() {
         return s == origin || s.startsWith("$origin/") || u.host.orEmpty().endsWith(".cloudflareaccess.com")
     }
 
+    /** A page of another language profile, which that profile's own app shows. */
+    private fun otherProfile(u: Uri): Boolean {
+        val s = u.toString()
+        return (s == origin || s.startsWith("$origin/")) && Server.profileOf(u.path.orEmpty()) != Server.base
+    }
+
+    /** Opens [u], a page of another profile, in that profile's app; a toast when it is not installed. */
+    private fun openInProfile(u: Uri) {
+        val profile = Server.profileOf(u.path.orEmpty())
+        val path = u.toString().removePrefix(origin)
+        val intent = Intent(Intent.ACTION_MAIN).setClassName(Server.appOf(profile), MainActivity::class.java.name)
+            .putExtra(EXTRA_PATH, path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { startActivity(intent) }.isFailure)
+            Toast.makeText(this, "That language's app isn't installed", Toast.LENGTH_LONG).show()
+    }
+
+    /** Where the page opens: this profile's home, or the page another profile's app handed over ([EXTRA_PATH]). */
+    private fun start(): String {
+        val path = intent?.getStringExtra(EXTRA_PATH)?.takeIf { it.startsWith("/") && !it.startsWith("//") }
+        return if (path != null && Server.profileOf(Uri.parse(path).path.orEmpty()) == Server.base) "$origin$path"
+        else "$origin${Server.base}/"
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun show() {
         // a debug build's pages can be inspected from the desktop's chrome://inspect
@@ -121,10 +146,12 @@ class MainActivity : Activity() {
         w.settings.mediaPlaybackRequiresUserGesture = true  // nothing plays without a tap
         CookieManager.getInstance().setAcceptCookie(true)  // the Access login
         w.webViewClient = object : WebViewClient() {
-            // The app's own pages and the Access login open here. Anything else (a link out, "Watch on YouTube") goes
-            // to the phone's browser.
+            // The app's own pages and the Access login open here, another profile's pages in its app (the sidebar's
+            // and Settings' language links). Anything else (a link out, "Watch on YouTube") goes to the phone's browser.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!request.isForMainFrame || ours(request.url)) return false
+                if (!request.isForMainFrame) return false
+                if (otherProfile(request.url)) { openInProfile(request.url); return true }
+                if (ours(request.url)) return false
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
                 return true
             }
@@ -188,7 +215,7 @@ class MainActivity : Activity() {
         web = w
         native = np
         playerBox = box
-        w.loadUrl("$origin${Server.base}/")
+        w.loadUrl(start())
     }
 
     /** Back from the offline screen to the page. */
@@ -196,7 +223,7 @@ class MainActivity : Activity() {
         native?.stop()  // a download playing from the offline screen: the page does not know it, so it could not stop it
         offline?.let { content.removeView(it) }
         offline = null
-        web?.loadUrl("$origin${Server.base}/")
+        web?.loadUrl(start())
     }
 
     // ---- offline: the downloads, which play from the file
@@ -387,11 +414,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun removeDownload(vid: String) = Downloads.remove(vid)
         /** The page lost the server after it loaded: show the downloads instead. */
         @JavascriptInterface fun offline() = showOffline()
-        /** The page's language profile ("" or "/<lang>"), told at every page load: the app opens there next time,
-         *  and the player's reports go there. */
-        @JavascriptInterface fun profile(base: String) {
-            if (base.isEmpty() || Regex("/[a-z]{2,3}(-[A-Za-z]{2,4})?").matches(base)) Server.base = base
-        }
+        /** The page's language profile, told at every page load. Each profile is its own app now (Server.base), so
+         *  there is nothing to do; kept so the page and older builds of the app agree on the bridge. */
+        @Suppress("UNUSED_PARAMETER") @JavascriptInterface fun profile(base: String) {}
     }
 
     fun askNotifications() {  // for the download progress notification
@@ -445,6 +470,8 @@ class MainActivity : Activity() {
 
     companion object {
         private const val PICK_FILES = 1
+        /** The page (path from the server's root) another profile's app hands over to this one. */
+        private const val EXTRA_PATH = "path"
         private const val ASK_NOTIFY = 3
     }
 }

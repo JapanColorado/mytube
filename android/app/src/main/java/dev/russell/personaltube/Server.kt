@@ -34,10 +34,20 @@ object Server {
     /** Where the server is: the build's default, or (debug builds) one given at launch with `--es server <url>`. */
     lateinit var origin: String; private set
 
-    /** The language profile the page is in: "" for the default one, else "/<lang>" (the page tells, see
-     *  MainActivity.Bridge.profile). Paths given to [get] and [report] are of that profile; kept across launches. */
-    @Volatile var base: String = ""
-        set(v) { field = v; app.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putString("profile", v).apply() }
+    /** This app's language profile: "" for the default one, else "/<lang>". Each profile is its own app (a build
+     *  flavor, see build.gradle.kts), so the phone and Bulwark count the time in each apart. Paths given to [get] and
+     *  [report] are of this profile. */
+    val base: String = BuildConfig.PROFILE
+
+    private val languages = BuildConfig.LANGUAGES.split(',').filter { it.isNotEmpty() }
+
+    /** The profile ("" or "/<lang>") a path on the server belongs to. */
+    fun profileOf(path: String): String =
+        languages.map { "/$it" }.firstOrNull { path == it || path.startsWith("$it/") }.orEmpty()
+
+    /** The appId of a profile's app: "/ja" -> dev.russell.personaltube.ja (+ ".debug" in a debug build). */
+    fun appOf(profile: String): String =
+        BuildConfig.APP_ID + profile.replace('/', '.') + if (BuildConfig.DEBUG) ".debug" else ""
 
     fun init(ctx: Context, intent: Intent?) {
         app = ctx.applicationContext
@@ -47,7 +57,6 @@ object Server {
             prefs.edit().putString("server", it).apply()
         }
         origin = (if (BuildConfig.DEBUG) prefs.getString("server", null) else null) ?: BuildConfig.SERVER
-        base = prefs.getString("profile", null).orEmpty()
     }
 
     fun get(path: String): String? = call(Request.Builder().url(origin + base + path).build())?.ifEmpty { null }
