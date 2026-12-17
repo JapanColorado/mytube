@@ -113,10 +113,14 @@ class MainActivity : Activity() {
         return s == origin || s.startsWith("$origin/") || u.host.orEmpty().endsWith(".cloudflareaccess.com")
     }
 
-    /** A page of another language profile, which that profile's own app shows. */
+    /** A page of another language profile, which that profile's own app shows. Cloudflare's own paths are no
+     *  profile's: the Access login ends on /cdn-cgi/access/authorized, which sets the cookie here and then
+     *  redirects back to this profile's page, so it must stay in this app. */
     private fun otherProfile(u: Uri): Boolean {
         val s = u.toString()
-        return (s == origin || s.startsWith("$origin/")) && Server.profileOf(u.path.orEmpty()) != Server.base
+        val path = u.path.orEmpty()
+        return (s == origin || s.startsWith("$origin/")) && !path.startsWith("/cdn-cgi/") &&
+            Server.profileOf(path) != Server.base
     }
 
     /** Opens [u], a page of another profile, in that profile's app; a toast when it is not installed. */
