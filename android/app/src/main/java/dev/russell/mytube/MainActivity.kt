@@ -504,6 +504,15 @@ class MainActivity : Activity() {
             Downloads.start(vid, quality, runCatching { JSONObject(meta) }.getOrElse { JSONObject() })
         }
         @JavascriptInterface fun removeDownload(vid: String) = Downloads.remove(vid)
+        /** Subtitle mining: the video's subtitles in `lang` (Extractor.subtitles), answered through
+         *  ptNative('subs', {vid, lang, name, auto, cues}); {vid} when it has none, {vid, error} when YouTube failed. */
+        @JavascriptInterface fun subtitles(vid: String, lang: String) {
+            thread {
+                val j = runCatching { Extractor.subtitles(vid, lang) ?: JSONObject().put("vid", vid) }
+                    .getOrElse { JSONObject().put("vid", vid).put("error", it.message ?: it.javaClass.simpleName) }
+                js("window.ptNative && ptNative('subs', $j)")
+            }
+        }
         /** The page lost the server after it loaded: show the downloads instead. */
         @JavascriptInterface fun offline() = showOffline()
         /** The phone's YouTube sign-in, which YouTube's player in the page carries (see showYouTubeSignIn). */
