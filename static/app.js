@@ -473,8 +473,9 @@ function stopScreen(vid, today) {
       <button class="pill" data-act="play">${I.refresh} ${T('Replay')}</button></div></div>`;
 }
 
-// The language a video is spoken in, as far as the script of its title tells (the app knows nothing better).
-const titleLang = s => /[\u3040-\u30ff]/.test(s) ? 'ja' : /[\uac00-\ud7af]/.test(s) ? 'ko' : /[\u4e00-\u9fff]/.test(s) ? 'zh' : '';
+// The language a video is spoken in, as far as the script of its title tells (the app knows nothing better). A title
+// in Han characters alone ("【物理】量子力学入門") may be Japanese as well as Chinese: in the Japanese profile it is Japanese.
+const titleLang = s => /[\u3040-\u30ff]/.test(s) ? 'ja' : /[\uac00-\ud7af]/.test(s) ? 'ko' : /[\u4e00-\u9fff]/.test(s) ? (PT.lang === 'ja' ? 'ja' : 'zh') : '';
 function saveCaptions(on) {
   if (B.settings.captions === on) return;
   B.settings.captions = on;
