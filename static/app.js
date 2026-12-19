@@ -69,6 +69,10 @@ const I = {
   home: svg('M4 21V10.08l8-6.96 8 6.96V21h-6v-6h-4v6H4z'),
   grip: svg('M11 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-2-8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 4c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z'),
   dl: svg('M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z'),
+  copy: svg('M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z'),
+  replay: svg('M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z'),
+  prev: svg('M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z'),
+  next: svg('M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'),
   dislike: svg('M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm4 0v12h4V3h-4z'),
 };
 
@@ -362,6 +366,7 @@ async function pageVideo(vid, autoplay, pl) {
   let h = `<div class="watch"><div class="primary ${v.watched ? 'seen' : ''}" data-vid="${v.vid}">
     <div id="player" class="player"><a class="poster" href="${vhref(v, true)}" data-act="play" aria-label="${esc(t('Play video'))}">
       ${timg(v, 'hqdefault', false)}<span class="play">${I.play}</span>${v.dur ? `<span class="dur">${fmtDur(v.dur)}</span>` : ''}</a></div>
+    <div id="subs" class="subs" hidden></div>
     <h1 data-tt title="${esc(tip(v))}">${esc(ttl(v))}</h1>
     <div class="owner">
       <div class="who"><div class="avatar">${initial(v.channel)}</div>
@@ -435,7 +440,7 @@ function intentGate(box, again) {
 //   progress to the server itself;
 // - YouTube's embedded player, for everything else.
 // If the phone's player fails, YouTube's is tried.
-let ytApi = null, player = null, pctl = null, progTimer = null, sbTimer = null, uiTimer = null, flushProgress = null, nativeOn = null;
+let ytApi = null, player = null, pctl = null, progTimer = null, sbTimer = null, uiTimer = null, subsTimer = null, flushProgress = null, nativeOn = null;
 const NATIVE = window.PTNative || null;
 function loadYT() {
   if (!ytApi) ytApi = new Promise((res, rej) => {
@@ -448,7 +453,7 @@ function loadYT() {
   return ytApi;
 }
 function stopPlayer() {
-  clearInterval(progTimer); clearInterval(sbTimer); clearInterval(uiTimer);
+  clearInterval(progTimer); clearInterval(sbTimer); clearInterval(uiTimer); clearInterval(subsTimer);
   if (pctl) { pctl.off(); pctl = null; }
   if (document.fullscreenElement && document.fullscreenElement.id === 'player') document.exitFullscreen().catch(() => { /* already out */ });
   if (flushProgress) { flushProgress(); flushProgress = null; }
@@ -473,8 +478,9 @@ function stopScreen(vid, today) {
       <button class="pill" data-act="play">${I.refresh} ${T('Replay')}</button></div></div>`;
 }
 
-// The language a video is spoken in, as far as the script of its title tells (the app knows nothing better).
-const titleLang = s => /[\u3040-\u30ff]/.test(s) ? 'ja' : /[\uac00-\ud7af]/.test(s) ? 'ko' : /[\u4e00-\u9fff]/.test(s) ? 'zh' : '';
+// The language a video is spoken in, as far as the script of its title tells (the app knows nothing better). A title
+// in Han characters alone ("【物理】量子力学入門") may be Japanese as well as Chinese: in the Japanese profile it is Japanese.
+const titleLang = s => /[\u3040-\u30ff]/.test(s) ? 'ja' : /[\uac00-\ud7af]/.test(s) ? 'ko' : /[\u4e00-\u9fff]/.test(s) ? (PT.lang === 'ja' ? 'ja' : 'zh') : '';
 function saveCaptions(on) {
   if (B.settings.captions === on) return;
   B.settings.captions = on;
@@ -583,8 +589,9 @@ function ytBackend(vid, start, on) {
 }
 
 // The phone's player calls back through window.ptNative(event, data): 'ended' with today's tally, 'error' with why.
-// 'youtube' says the phone's YouTube sign-in changed (data: signed in now).
+// 'youtube' says the phone's YouTube sign-in changed (data: signed in now); 'subs' answers PTNative.subtitles().
 window.ptNative = (ev, data) => {
+  if (ev === 'subs') return subsIn(data);
   if (ev === 'youtube') {
     toast(data ? t('Signed in to YouTube on this phone') : t('Signed out of YouTube on this phone'));
     if (location.hash.startsWith('#/setup')) route();
@@ -680,7 +687,8 @@ async function startPlayer(vid) {
   if (!box.isConnected || box.dataset.on !== '1') { p.destroy(); return; }   // navigated away meanwhile
   player = p;
   flushProgress = () => { check(); if (dur) send(); };
-  if (p.native) return;   // the phone's player keeps its own account
+  box.classList.toggle('mine', !!B.settings.mining && !p.native);   // subtitle mining: the picture is left to YouTube's frame
+  if (p.native) return subsNative(vid, p);   // the phone's player keeps its own account
   progTimer = setInterval(check, 5000);
   const ctl = pctl = playerControls(box, p);
   sponsorWatch(vid, p, ctl);
@@ -883,6 +891,92 @@ async function sponsorWatch(vid, p, ctl) {
     }
   };
   sbTimer = setInterval(tick, 400);
+}
+
+// ---- subtitle mining (setting "mining", on in a language profile): the subtitles of a video as text, for looking
+// words up and making cards while learning the language it is in.
+// - In YouTube's player (a computer) the subtitles are inside YouTube's frame, out of the page's reach, so the page
+//   gets out of their way instead: with the player's class "mine" the click shield keeps only the strip of the
+//   control bar (style.css), and the picture is the frame's. A pop-up dictionary extension (Yomitan) then reads
+//   YouTube's own captions there, and asbplayer, which finds the subtitles of an embedded YouTube video itself,
+//   shows its own over the video and mines them (sentence, audio, screenshot) with its hover buttons and keys.
+// - The phone's player is the app's, which fetches the subtitles (PTNative.subtitles: written ones in the video's
+//   language first, else YouTube's automatic ones) and answers through ptNative('subs', …). They are drawn under the
+//   player as plain text (#subs): the line playing now, with buttons to go a line back, again or ahead and to copy
+//   it, and the whole transcript, following along. A long press selects words for the phone's dictionary apps.
+let SUBS = null;                    // {vid, p: its player, cues: [{s, text}], k: the line shown, userAt: when the list was last scrolled by hand}
+const subsLang = vid => titleLang((CARDS[vid] || {}).title || '') || (PT.lang !== 'en' ? PT.lang : '');
+function subsNative(vid, p) {
+  SUBS = null;
+  if (!B.settings.mining || typeof NATIVE.subtitles !== 'function') return;   // (an older app has no subtitles)
+  SUBS = { vid, p, cues: null };
+  NATIVE.subtitles(vid, subsLang(vid));
+}
+// The app's answer: {vid, lang, name, auto, cues: [[start ms, length ms, text], …]}; {vid} when there are none,
+// {vid, error} when YouTube could not be asked.
+function subsIn(d) {
+  if (!d || !SUBS || SUBS.vid !== d.vid || SUBS.cues || player !== SUBS.p) return;   // an answer about an earlier video
+  const join = /^(ja|zh)/.test(d.lang || '') ? '' : ' ';   // a line broken in two: no space between the halves in Japanese
+  // (only the starts count: a line stays up until the next one starts, as YouTube's automatic ones overlap anyway)
+  const cues = (d.cues || []).map(([s, , text]) => ({ s: s / 1000, text: String(text).replace(/\s*\n\s*/g, join).trim() }))
+    .filter(c => c.text).sort((a, b) => a.s - b.s);
+  const el = $('#subs');
+  if (!el || el.closest('[data-vid]').dataset.vid !== d.vid) return;
+  el.hidden = false;
+  if (!cues.length) {
+    el.innerHTML = `<p class="fine">${d.error ? T("Couldn't get the subtitles: {why}", { why: d.error }) : T('This video has no subtitles in its language.')}</p>`;
+    return;
+  }
+  SUBS.cues = cues; SUBS.k = -1; SUBS.userAt = 0;
+  const lang = esc(d.lang || '');
+  const btn = (act, icon, label, extra = '') => `<button class="ibtn" data-act="${act}" ${extra} title="${esc(label)}" aria-label="${esc(label)}">${icon}</button>`;
+  el.innerHTML = `<div class="subnow"><p class="subline" lang="${lang}"></p>
+    <div class="subacts">${btn('subgo', I.prev, t('Previous line'), 'data-d="-1"')}${btn('subgo', I.replay, t('This line again'), 'data-d="0"')}${btn('subgo', I.next, t('Next line'), 'data-d="1"')}${btn('subcopy', I.copy, t('Copy the line, with a link to this moment'))}
+      <button class="pill" data-act="sublist" aria-expanded="false">${T('Transcript')}</button>
+      <span class="pgrow"></span><span class="fine">${d.auto ? T('Automatic subtitles') : T('Subtitles')}</span></div></div>
+    <ol class="sublist" lang="${lang}" hidden>${cues.map((c, i) => `<li data-i="${i}"><button class="ts" data-act="subseek" data-t="${c.s}">${clock(c.s)}</button><span>${esc(c.text)}</span></li>`).join('')}</ol>`;
+  const list = $('.sublist', el);
+  for (const ev of ['wheel', 'touchstart', 'pointerdown']) list.addEventListener(ev, () => { SUBS.userAt = Date.now(); }, { passive: true });
+  clearInterval(subsTimer);
+  subsTimer = setInterval(subsTick, 250);
+  subsTick();
+}
+// the last line started by now (it stays up in the pause after it, so there is time to read it)
+function subsAt(at) {
+  const c = SUBS.cues;
+  let lo = 0, hi = c.length - 1, k = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (c[m].s <= at + 0.05) { k = m; lo = m + 1; } else hi = m - 1; }
+  return k;
+}
+function subsTick() {
+  const el = $('#subs');
+  if (!SUBS || !SUBS.cues || !el || player !== SUBS.p) return clearInterval(subsTimer);
+  const k = subsAt(SUBS.p.time());
+  if (k === SUBS.k) return;
+  // not while words of the line are selected (a long press on the phone): the selection would go with it
+  const sel = getSelection(), line = $('.subline', el);
+  if (sel && !sel.isCollapsed && line.contains(sel.anchorNode)) return;
+  const was = SUBS.k;
+  SUBS.k = k;
+  line.textContent = k >= 0 ? SUBS.cues[k].text : '';
+  const list = $('.sublist', el), li = k >= 0 && list.children[k];
+  if (was >= 0 && list.children[was]) list.children[was].classList.remove('on');
+  if (li) li.classList.add('on');
+  if (li && !list.hidden && Date.now() - SUBS.userAt > 5000) list.scrollTo({ top: li.offsetTop - list.clientHeight / 3, behavior: 'smooth' });
+}
+async function subsCopy(vid) {
+  const c = SUBS && SUBS.cues && SUBS.cues[SUBS.k];
+  if (!c) return;
+  const v = CARDS[vid] || {};
+  const text = `${c.text}\n${v.title ? v.title + ' ' : ''}https://youtu.be/${vid}?t=${Math.floor(c.s)}`;
+  try { await navigator.clipboard.writeText(text); } catch {
+    const ta = document.createElement('textarea');   // (a WebView may not have the clipboard API)
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    if (!ok) return toast(t("Couldn't copy the line."));
+  }
+  toast(t('Copied the line.'));
 }
 
 // ---- downloads, on the phone only: the Android app keeps the files and runs the jobs (Downloads.kt), and the page
@@ -1257,6 +1351,13 @@ function pageSetup() {
     ${sw('hide_watched', T('Hide played videos'), T('Watched videos disappear from the home page, Discover, search and channel pages instead of showing dimmed. The Library and playlists still list them.'))}
     ${sw('dearrow', T('Video frames and plain titles (DeArrow)'), T("Show a frame from the video instead of the uploader's thumbnail, and the community-written title from {dearrow} where one exists. Hover a title to see the original. Video ids are looked up on DeArrow's servers (by hash prefix).", { dearrow: ext('https://dearrow.ajay.app', 'DeArrow') }))}
     ${NATIVE ? '' : sw('captions', T('Captions'), T('Show captions in the player, where the video has them. The CC button and the c key in the player change this too.'))}
+    ${NATIVE ? sw('mining', T('Subtitle mining'), T("For learning the language: the video's subtitles show under the player as text, with the whole transcript to follow along and tap. Long-press a word to look it up in a dictionary app; Copy takes the line with a link to that moment."))
+      : `${sw('mining', T('Subtitle mining'), T("For learning the language: the player leaves the picture to YouTube's frame, so a pop-up dictionary such as {yomitan} can read YouTube's captions (turn them on with CC), and {asbplayer} can show its own subtitles over the video and make Anki cards from them. The control bar then shows when the mouse is at the bottom edge.", { yomitan: ext('https://yomitan.wiki/', 'Yomitan'), asbplayer: ext('https://asbplayer.dev/', 'asbplayer') }))}
+    <details class="howto"><summary>${T('How to set up subtitle mining')}</summary><ol>
+      <li>${T('Install {yomitan} in this browser and import a dictionary (JMdict for Japanese). Hold {shift} over a word in the captions to look it up.', { yomitan: ext('https://yomitan.wiki/', 'Yomitan'), shift: c('Shift') })}</li>
+      <li>${T("For cards: install {ankiconnect} in Anki (add-on {code}), then in Yomitan's settings turn on Anki and pick a deck and note type. Its {plus} button adds the word with the caption line as the sentence.", { ankiconnect: ext('https://ankiweb.net/shared/info/2055492159', 'AnkiConnect'), code: c('2055492159'), plus: b('+') })}</li>
+      <li>${T("For sentence cards with audio and a screenshot, add {asbplayer}: it finds the subtitles of the video here by itself (allow it on all sites). Turn YouTube's captions off while it shows its own; if they sit behind the control bar, raise them in its settings.", { asbplayer: ext('https://asbplayer.dev/', 'asbplayer') })}</li>
+    </ol></details>`}
     ${sw('sponsorblock', T('Skip sponsor segments (SponsorBlock)'), T('Sponsor reads, intros, reminders to subscribe and the like, as marked by viewers on {sponsorblock}. Each kind is skipped (with an undo), offered with a Skip button, or left alone, as set below. Video ids are looked up by hash prefix; nothing is sent back.', { sponsorblock: ext('https://sponsor.ajay.app', 'SponsorBlock') }))}
     <details class="howto sbcats"><summary>${T('What to do with each kind of segment')}</summary>
       ${Object.entries(B.sb_cats).map(([k, c]) => `<label class="setting"><span><b><i class="sbdot" style="background:${esc(c.color)}"></i>${esc(c.name)}</b></span>
@@ -1606,6 +1707,28 @@ document.addEventListener('click', async e => {
         if (player) { player.seek(secs); player.play(); return; }
         if (CARDS[vid]) CARDS[vid].resume = secs;
         return startPlayer(vid);
+      }
+      case 'subseek': {           // a line of the transcript (no scrolling to the player: on the phone it is above anyway)
+        const secs = +tg.dataset.t;
+        if (player) { player.seek(secs); player.play(); return; }
+        if (CARDS[vid]) CARDS[vid].resume = secs;
+        return startPlayer(vid);
+      }
+      case 'subgo': {             // the line before, this one again, or the next
+        if (!SUBS || !SUBS.cues || !player || player !== SUBS.p) return;
+        const c = SUBS.cues[Math.max(0, Math.min(SUBS.cues.length - 1, SUBS.k + +tg.dataset.d))];
+        if (c) { player.seek(c.s); player.play(); setTimeout(subsTick, 100); }
+        return;
+      }
+      case 'subcopy': return await subsCopy(vid);
+      case 'sublist': {
+        const list = $('#subs .sublist'), open = list.hidden;
+        list.hidden = !open;
+        tg.setAttribute('aria-expanded', open);
+        tg.classList.toggle('on', open);
+        const li = open && SUBS && SUBS.k >= 0 && list.children[SUBS.k];
+        if (li) { SUBS.userAt = 0; list.scrollTop = li.offsetTop - list.clientHeight / 3; }
+        return;
       }
       case 'moredesc': {
         const box = $('#main .ytdesc'), open = box.classList.toggle('clamp');

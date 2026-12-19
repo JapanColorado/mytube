@@ -115,9 +115,11 @@ SAVED_MAX = 6             # the most a suggestion scores from videos of it the u
 SUGGEST_MIN = 2           # the least a suggestion must score: one followed channel featuring it, or two saved videos
 LEN_BUCKETS = {"short": (0, 20 * 60), "medium": (20 * 60, 60 * 60), "long": (60 * 60, 10 ** 9)}
 # on/off switches kept in kv as "1"/"0", with the value used until the user first touches one
-SETTINGS = {"hide_watched": False, "dearrow": True, "calm": True, "ask_intent": True, "sponsorblock": True, "captions": False}
-# ...but in a language profile: DeArrow's titles are written mostly in English, which is not what one is there for
-PROFILE_SETTINGS = {"dearrow": False}
+SETTINGS = {"hide_watched": False, "dearrow": True, "calm": True, "ask_intent": True, "sponsorblock": True, "captions": False,
+            "mining": False}
+# ...but in a language profile: DeArrow's titles are written mostly in English, which is not what one is there for;
+# and subtitle mining (subtitles as text to look words up in, for Yomitan, asbplayer and the like) is on
+PROFILE_SETTINGS = {"dearrow": False, "mining": True}
 DEARROW_TTL = 7 * 86400   # re-ask DeArrow for a video's title/frame after this long
 YT_SEARCH_FRESH = 86400   # a repeated search reuses YouTube's answer for a day (each real search costs 100 quota units)
 YT_SEARCH_KEEP = 30 * 86400  # after this long a search and the results nobody touched are forgotten
