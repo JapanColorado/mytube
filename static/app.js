@@ -588,9 +588,20 @@ function ytBackend(vid, start, on) {
   }));
 }
 
-// The phone's player calls back through window.ptNative(event, data): 'ended' with today's tally, 'error' with why;
-// and the app's answer to PTNative.subtitles() comes as 'subs' (see subsNative).
-window.ptNative = (ev, data) => { if (ev === 'subs') return subsIn(data); if (nativeOn && nativeOn[ev]) nativeOn[ev](data); };
+// The phone's player calls back through window.ptNative(event, data): 'ended' with today's tally, 'error' with why.
+// 'youtube' says the phone's YouTube sign-in changed (data: signed in now); 'subs' answers PTNative.subtitles().
+window.ptNative = (ev, data) => {
+  if (ev === 'subs') return subsIn(data);
+  if (ev === 'youtube') {
+    toast(data ? t('Signed in to YouTube on this phone') : t('Signed out of YouTube on this phone'));
+    if (location.hash.startsWith('#/setup')) route();
+    return;
+  }
+  if (nativeOn && nativeOn[ev]) nativeOn[ev](data);
+};
+// The phone's own YouTube sign-in, which YouTube's player in the page then carries: null when the app is too old to
+// have one, else whether it is signed in.
+const ytSigned = () => NATIVE && typeof NATIVE.youtubeSignedIn === 'function' ? !!NATIVE.youtubeSignedIn() : null;
 function nativeBackend(vid, start, on) {
   const v = CARDS[vid] || {};
   nativeOn = { ended: today => on.ended(today), error: why => on.error(why) };
@@ -656,9 +667,15 @@ async function startPlayer(vid) {
       const native = player && player.native;
       stopPlayer();
       delete box.dataset.on;
-      if (native) { v.noNative = true; toast(t("This phone's player couldn't open it; trying another way.")); return startPlayer(vid); }
+      if (native) {   // keep what it said under the player: the fallback may fail for the same reason without saying it
+        v.noNative = true; toast(t("This phone's player couldn't open it; trying another way."));
+        document.querySelectorAll('.nativewhy').forEach(e => e.remove());
+        box.insertAdjacentHTML('afterend', `<p class="why nativewhy">${T("This phone's player said: {why}", { why })}</p>`);
+        return startPlayer(vid);
+      }
       if (watch) watch.classList.remove('playing');   // nothing plays: the related list comes back
-      box.innerHTML = `<div class="msg"><p>${esc(why)}${SP}<a href="https://www.youtube.com/watch?v=${vid}" target="_blank" rel="noopener">${T('Open it on YouTube instead.')}</a></p></div>`;
+      box.innerHTML = `<div class="msg"><p>${esc(why)}${SP}<a href="https://www.youtube.com/watch?v=${vid}" target="_blank" rel="noopener">${T('Open it on YouTube instead.')}</a>
+        ${ytSigned() === false ? `<br><button class="pill" data-act="ytsignin">${T('Sign in to YouTube on this phone')}</button>` : ''}</p></div>`;
     },
   };
   const make = NATIVE && !v.noNative ? nativeBackend : ytBackend;
@@ -1260,7 +1277,10 @@ function nativeSettings() {
   try { p = JSON.parse(NATIVE.prefs()); } catch { /* an older app: none to show */ }
   const nsw = (key, name, text) => `<label class="setting"><span><b>${name}</b><span>${text}</span></span>
       <input type="checkbox" class="switch" data-nat="${key}" ${p[key] ? 'checked' : ''}></label>`;
+  const yt = ytSigned();
   return `<h3 class="sechead">${T('On this phone')}</h3>
+    ${yt === null ? '' : `<div class="setting"><span><b>${T('YouTube sign-in')}</b><span>${T("On a VPN or a shared network YouTube may ask this phone to prove it is not a bot, and then nothing plays. Signed in, videos the phone's own player cannot open still play in YouTube's player. The sign-in stays on this phone.")}</span></span>
+      <button class="pill${yt ? '' : ' solid'}" style="flex:none" data-act="${yt ? 'ytsignout' : 'ytsignin'}">${yt ? T('Sign out') : T('Sign in')}</button></div>`}
     ${nsw('pip', T('Picture in picture'), T('Leaving the app while a video plays keeps it going in a small window. Off, it keeps playing as sound only; lock the screen and it plays on either way, with controls on the lock screen.'))}
     ${nsw('gestures', T('Swipe and double-tap'), T('In the player: double-tap the left or right side to go back or ahead 10 seconds, and swipe up or down on the left for brightness, on the right for volume.'))}
     ${nsw('audio_only', T('Sound only'), T('Fetch the sound alone, without the picture: less data, and good for talks you only listen to. The player has a button to switch for one video.'))}
@@ -1669,6 +1689,8 @@ document.addEventListener('click', async e => {
       }
       case 'jumpnext': { const li = $('#main .plrows .nextup'); if (li) li.scrollIntoView({ block: 'center' }); return; }
       case 'closekeys': $('#keys').close(); return;
+      case 'ytsignin': NATIVE.youtubeSignIn(); return;     // the app answers through ptNative('youtube', …)
+      case 'ytsignout': NATIVE.youtubeSignOut(); return;
       case 'takeoutgo': return await takeoutImport(tg);
       case 'takeoutcancel': $('#takeoutres').innerHTML = ''; return;
       case 'forgetimport':

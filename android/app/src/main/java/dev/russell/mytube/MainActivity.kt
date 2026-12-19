@@ -62,6 +62,9 @@ class MainActivity : Activity() {
     private lateinit var content: FrameLayout   // below the player: the page, or the offline screen over it
     private var web: WebView? = null
     private var offline: View? = null
+    private var signIn: View? = null          // Google's sign-in pages, over everything, while the user signs in to YouTube
+    private var signInWeb: WebView? = null
+    private var signedInBefore = false
     private var fullscreen: View? = null
     private var fullscreenDone: WebChromeClient.CustomViewCallback? = null
     private var filePick: ValueCallback<Array<Uri>>? = null
@@ -149,6 +152,8 @@ class MainActivity : Activity() {
         w.settings.domStorageEnabled = true   // theme and the current sitting's intent
         w.settings.mediaPlaybackRequiresUserGesture = true  // nothing plays without a tap
         CookieManager.getInstance().setAcceptCookie(true)  // the Access login
+        // YouTube's player in the page is a frame from another site: it sees the phone's YouTube sign-in only with these
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = object : WebViewClient() {
             // The app's own pages and the Access login open here, another profile's pages in its app (the sidebar's
             // and Settings' language links). Anything else (a link out, "Watch on YouTube") goes to the phone's browser.
@@ -228,6 +233,89 @@ class MainActivity : Activity() {
         offline?.let { content.removeView(it) }
         offline = null
         web?.loadUrl(start())
+    }
+
+    // ---- signing in to YouTube
+    //
+    // On a VPN or a shared network YouTube asks for a sign-in "to confirm that you're not a bot", and then neither the
+    // app's player (which watches anonymously) nor YouTube's player in the page plays anything. The page's player does
+    // play once the WebView holds a YouTube sign-in, as it does in a desktop browser. The sign-in is Google's own
+    // pages in a second WebView; the app only keeps the cookies they set, in the WebView's cookie store.
+
+    fun youtubeSignedIn(): Boolean {
+        val c = CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty()
+        return c.contains("SAPISID=") || c.contains("__Secure-3PAPISID=")
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun showYouTubeSignIn() {
+        if (signIn != null) return
+        signedInBefore = youtubeSignedIn()
+        val w = WebView(this)
+        w.settings.javaScriptEnabled = true
+        w.settings.domStorageEnabled = true
+        // Google turns away sign-ins from an app's WebView, which it knows by these two marks in the user agent
+        w.settings.userAgentString = w.settings.userAgentString.replace("; wv", "").replace(Regex(" Version/\\d+\\.\\d+"), "")
+        w.webViewClient = object : WebViewClient() {
+            // Signed in, Google sends the browser on to YouTube's own pages (its home feed), which are not something
+            // this app shows. On the way it passes accounts.youtube.com and youtube.com/signin, the two pages that
+            // set YouTube's cookies: those must load, or Google is signed in and YouTube is not.
+            private fun arrived(view: WebView, url: String): Boolean {
+                val u = Uri.parse(url)
+                if (u.host !in setOf("www.youtube.com", "m.youtube.com") || u.path.orEmpty().startsWith("/signin")) return false
+                view.stopLoading()
+                view.post { closeYouTubeSignIn() }
+                return true
+            }
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                request.isForMainFrame && arrived(view, request.url.toString())
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) { arrived(view, url) }
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(6), dp(8), dp(6))
+            addView(TextView(this@MainActivity).apply { text = "Sign in to YouTube"; textSize = 16f; setTextColor(Color.WHITE) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = "Close"; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener { closeYouTubeSignIn() }
+            })
+        }
+        val v = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0F0F0F")); isClickable = true
+            addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(w, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        root.addView(v, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        signIn = v
+        signInWeb = w
+        w.loadUrl(YOUTUBE_SIGN_IN)
+    }
+
+    /** Takes the sign-in pages away and, when that changed, tells the page whether the phone is signed in now. */
+    private fun closeYouTubeSignIn() {
+        val v = signIn ?: return
+        root.removeView(v)
+        signInWeb?.destroy()
+        signIn = null
+        signInWeb = null
+        CookieManager.getInstance().flush()
+        val now = youtubeSignedIn()
+        if (now != signedInBefore) js("window.ptNative && ptNative('youtube', $now)")
+    }
+
+    /** Forgets the sign-in: every cookie of YouTube's and Google's, which is all the app holds of it. */
+    private fun youtubeSignOut() {
+        val cm = CookieManager.getInstance()
+        for (site in listOf("https://www.youtube.com", "https://m.youtube.com", "https://accounts.google.com", "https://www.google.com")) {
+            val host = Uri.parse(site).host.orEmpty()
+            val names = cm.getCookie(site).orEmpty().split(";").map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }
+            for (name in names) {
+                cm.setCookie(site, "$name=; Max-Age=0; Path=/; Secure")  // one set for this host alone
+                cm.setCookie(site, "$name=; Max-Age=0; Path=/; Secure; Domain=.${host.substringAfter('.')}")
+            }
+        }
+        cm.flush()
+        js("window.ptNative && ptNative('youtube', ${youtubeSignedIn()})")
     }
 
     // ---- offline: the downloads, which play from the file
@@ -427,6 +515,10 @@ class MainActivity : Activity() {
         }
         /** The page lost the server after it loaded: show the downloads instead. */
         @JavascriptInterface fun offline() = showOffline()
+        /** The phone's YouTube sign-in, which YouTube's player in the page carries (see showYouTubeSignIn). */
+        @JavascriptInterface fun youtubeSignedIn(): Boolean = this@MainActivity.youtubeSignedIn()
+        @JavascriptInterface fun youtubeSignIn() = runOnUiThread { showYouTubeSignIn() }
+        @JavascriptInterface fun youtubeSignOut() = runOnUiThread { this@MainActivity.youtubeSignOut() }
         /** The page's language profile, told at every page load. Each profile is its own app now (Server.base), so
          *  there is nothing to do; kept so the page and older builds of the app agree on the bridge. */
         @Suppress("UNUSED_PARAMETER") @JavascriptInterface fun profile(base: String) {}
@@ -456,6 +548,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         val w = web
         when {
+            signIn != null -> signInWeb?.takeIf { it.canGoBack() }?.goBack() ?: closeYouTubeSignIn()
             full -> setFullscreen(false)
             fullscreen != null -> fullscreenDone?.onCustomViewHidden()
             offline != null && playerBox?.visibility == View.VISIBLE -> native?.stop()
@@ -476,6 +569,9 @@ class MainActivity : Activity() {
         controller?.let { MediaController.releaseFuture(it) }
         controller = null
         root.removeAllViews()
+        signInWeb?.destroy()
+        signInWeb = null
+        signIn = null
         web?.destroy()
         web = null
         super.onDestroy()
@@ -486,5 +582,8 @@ class MainActivity : Activity() {
         /** The page (path from the server's root) another profile's app hands over to this one. */
         private const val EXTRA_PATH = "path"
         private const val ASK_NOTIFY = 3
+        /** Google's sign-in for YouTube, ending on YouTube's own page that sets its cookies and goes on to "/". */
+        private const val YOUTUBE_SIGN_IN = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true" +
+            "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3D%252F"
     }
 }

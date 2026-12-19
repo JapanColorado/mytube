@@ -2296,7 +2296,16 @@ def index():
     return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+class Static(StaticFiles):
+    """The app's files, checked against the server on every load (a 304 when unchanged): with no Cache-Control a
+    browser, and the phone's WebView, guesses how long to keep them and shows an old app.js for hours after a deploy."""
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers.setdefault("Cache-Control", "no-cache")
+        return r
+
+
+app.mount("/static", Static(directory=ROOT / "static"), name="static")
 
 
 class ProfilePrefix:
