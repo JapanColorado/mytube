@@ -236,6 +236,15 @@ main { margin-left: 240px; padding: 56px 24px 48px; min-height: 100vh; }
   }
   .player.cc iframe#yt ~ .pshield { --hy: calc((100cqh - min(100cqh, 100cqw * 9 / 16)) / 2 + 60px); }
 }
+/* subtitle mining (setting "mining"): the picture is YouTube's frame's, so a pop-up dictionary reads its captions and
+   asbplayer's subtitles and buttons over the video take the mouse; the shield keeps only the strip of the control bar
+   (which wakes the bar), and the bar's gradient lets the pointer through to subtitles just above it.
+   With a mouse only: a touch screen has no hover dictionary, and keeps the tap-to-show-the-bar shield. */
+@media (hover: hover) {
+  .player.mine iframe#yt ~ .pshield { clip-path: inset(calc(100% - 64px) 0 0 0); }
+  .player.mine .pbar { pointer-events: none; }
+  .player.mine:not(.idle) .pbar > * { pointer-events: auto; }
+}
 .player.idle, .player.idle .pshield { cursor: none; }
 .pbar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding: 32px 12px 2px; color: #fff;
         background: linear-gradient(transparent, rgba(0,0,0,.75)); transition: opacity .2s; --pacc: #3fcfb9; }
@@ -274,6 +283,20 @@ main { margin-left: 240px; padding: 56px 24px 48px; min-height: 100vh; }
 /* on the phone the app's own player sits above the page, so the page drops its player box and top bar */
 body.native-on .top, body.native-on #player { display: none; }
 body.native-on main { padding-top: 8px; }
+/* subtitle mining under the phone's player (#subs): the line playing now, large and selectable, and the transcript */
+.subs { margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--bg2); }
+.subs > .fine { margin: 0; }
+.subline { min-height: 66px; margin: 0 0 4px; font-size: 22px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.subacts { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.subacts .ibtn { width: 40px; height: 40px; }
+.subacts .pill { margin-left: 8px; }
+.subacts .fine { margin: 0 4px 0 auto; }
+.subacts .pill.on { background: var(--text); color: var(--bg); }
+.sublist { position: relative; max-height: 40vh; overflow-y: auto; margin: 8px 0 0; padding: 0; list-style: none; overscroll-behavior: contain; }
+.sublist li { display: flex; gap: 10px; padding: 6px 4px; border-radius: 8px; line-height: 1.6; }
+.sublist li.on { background: var(--hover); }
+.sublist li span { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.sublist .ts { flex: none; color: var(--good); font-size: 13px; font-variant-numeric: tabular-nums; padding: 2px 0; }
 /* downloads */
 .dlmeta { margin-top: 6px; font-size: 12px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 .dlmeta .link { font-size: 12px; }
