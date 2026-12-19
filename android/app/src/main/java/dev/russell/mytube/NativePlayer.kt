@@ -274,6 +274,7 @@ class NativePlayer(private val act: MainActivity) {
                 val (src, ht) = Sources.build(i, h, a, it)
                 main.post { if (g == gen) { info = i; height = ht; set(src, at) } }
             } catch (e: Throwable) {
+                android.util.Log.w("MyTube", "could not open $v", e)
                 main.post { if (g == gen) fail(e.message ?: e.javaClass.simpleName) }
             }
         }
@@ -334,6 +335,7 @@ class NativePlayer(private val act: MainActivity) {
                 load(pos, fresh = true)
                 return
             }
+            android.util.Log.w("MyTube", "could not play $vid", error)
             fail(error.message ?: "the video would not play")
         }
     }

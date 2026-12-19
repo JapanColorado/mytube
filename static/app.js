@@ -649,7 +649,12 @@ async function startPlayer(vid) {
       const native = player && player.native;
       stopPlayer();
       delete box.dataset.on;
-      if (native) { v.noNative = true; toast(t("This phone's player couldn't open it; trying another way.")); return startPlayer(vid); }
+      if (native) {   // keep what it said under the player: the fallback may fail for the same reason without saying it
+        v.noNative = true; toast(t("This phone's player couldn't open it; trying another way."));
+        document.querySelectorAll('.nativewhy').forEach(e => e.remove());
+        box.insertAdjacentHTML('afterend', `<p class="why nativewhy">${T("This phone's player said: {why}", { why })}</p>`);
+        return startPlayer(vid);
+      }
       if (watch) watch.classList.remove('playing');   // nothing plays: the related list comes back
       box.innerHTML = `<div class="msg"><p>${esc(why)}${SP}<a href="https://www.youtube.com/watch?v=${vid}" target="_blank" rel="noopener">${T('Open it on YouTube instead.')}</a></p></div>`;
     },

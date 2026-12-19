@@ -142,6 +142,7 @@
  "Sorry, {why}.": "すみません、{why}。",
  "YouTube won't play this one here (the uploader may have turned off embedding, it is gone, or YouTube wants a sign-in to prove you're not a bot).": "この動画はYouTubeがここでは再生しません（投稿者が埋め込みを止めたか、動画が削除されたか、ボットでないことを確かめるためにYouTubeがログインを求めています）。",
  "This phone's player couldn't open it; trying another way.": "この端末のプレーヤーでは開けませんでした。別の方法を試します。",
+ "This phone's player said: {why}": "この端末のプレーヤーのエラー: {why}",
  "Open it on YouTube instead.": "YouTubeで開く",
  "Normal": "標準",
  "Volume": "音量",
