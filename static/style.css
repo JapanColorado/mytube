@@ -214,6 +214,7 @@ main { margin-left: 240px; padding: 56px 24px 48px; min-height: 100vh; }
 .poster .play svg { width: 32px; height: 32px; color: #fff; }
 .player .msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #ddd; }
 .player .msg a { color: #3ea6ff; }
+.player .msg .pill { margin-top: 12px; }
 /* the web players' own controls (playerControls): a click shield over the video and a bar that hides while playing */
 .player:fullscreen { border-radius: 0; aspect-ratio: auto; }
 /* YouTube still draws its title, logo and "More videos" button along the frame's edges with controls=0, so the frame
