@@ -36,7 +36,7 @@ android {
         // Every push to main that changes the app publishes a release (.github/workflows/android.yml), so the version
         // tracks the commit count. Bump the base versionName by hand for notable changes.
         versionCode = gitCommitCount
-        versionName = "2.2.$gitCommitCount"
+        versionName = "2.3.$gitCommitCount"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         buildConfigField("String", "APP_ID", "\"$appId\"")
         buildConfigField("String", "LANGUAGES", "\"${languages.joinToString(",")}\"")

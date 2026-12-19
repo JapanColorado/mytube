@@ -80,6 +80,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         Server.init(applicationContext, intent)
         Downloads.init(applicationContext)
+        AutoDownloads.schedule(applicationContext, now = true)  // Download ahead and Smart downloads, topped up on opening
         // what the app kept before 2.0, when it ran the server itself: the Python runtime, unpacked on first start
         thread { File(filesDir, "chaquopy").takeIf { it.isDirectory }?.deleteRecursively() }
         root = FrameLayout(this)
@@ -503,7 +504,18 @@ class MainActivity : Activity() {
             askNotifications()
             Downloads.start(vid, quality, runCatching { JSONObject(meta) }.getOrElse { JSONObject() })
         }
-        @JavascriptInterface fun removeDownload(vid: String) = Downloads.remove(vid)
+        @JavascriptInterface fun removeDownload(vid: String) {
+            if (Downloads.isAuto(vid)) AutoDownloads.decline(applicationContext, vid)  // removed by hand: not fetched again
+            Downloads.remove(vid)
+        }
+        /** Download ahead and Smart downloads: this phone's settings (AutoDownloads). */
+        @JavascriptInterface fun autoDownloads(): String = AutoDownloads.json(applicationContext)
+        @JavascriptInterface fun setAutoDownload(key: String, value: String) {
+            if (value != "0") askNotifications()
+            AutoDownloads.set(applicationContext, key, value)
+        }
+        /** An automatic download made the user's own: AutoDownloads leaves it alone. */
+        @JavascriptInterface fun keepDownload(vid: String) = Downloads.keep(vid)
         /** The page lost the server after it loaded: show the downloads instead. */
         @JavascriptInterface fun offline() = showOffline()
         /** The phone's YouTube sign-in, which YouTube's player in the page carries (see showYouTubeSignIn). */

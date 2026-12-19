@@ -908,7 +908,7 @@ async function dlList() {           // the shape the Downloads tab draws: cards 
   let known = {};
   if (vids.length) try { for (const c of (await api('/cards', { vids })).items) known[c.vid] = c; } catch { /* offline notes only */ }
   const base = (vid, i) => known[vid] || { vid, title: (i && i.title) || vid, channel: (i && i.channel) || '', dur: i && i.dur, hn: false };
-  const items = d.items.map(i => ({ ...base(i.vid, i), dl: true, size: i.size || 0, height: i.height, dl_ts: i.ts || 0 }));
+  const items = d.items.map(i => ({ ...base(i.vid, i), dl: true, size: i.size || 0, height: i.height, dl_ts: i.ts || 0, auto: i.auto, auto_name: i.auto_name }));
   const pending = Object.entries(d.jobs).filter(([vid]) => !DLSET.has(vid)).map(([vid, job]) => ({ ...base(vid), job }));
   return { items, pending, free: d.free };
 }
@@ -985,11 +985,36 @@ function dlFlush() {                // leaving the page: removals still in their
   for (const [vid, timer] of DLDEL) { clearTimeout(timer); NATIVE.removeDownload(vid); }
   DLDEL.clear();
 }
+// Download ahead (per playlist) and Smart downloads: the phone fetches and removes these by itself (AutoDownloads.kt),
+// with settings kept on the phone, so each phone and each language's app has its own. null on the desktop and in
+// apps from before them.
+function autoDl() {
+  if (!NATIVE || !NATIVE.autoDownloads) return null;
+  try { return JSON.parse(NATIVE.autoDownloads()); } catch { return null; }
+}
+const AHEAD = () => [[0, t('Off')], [3, t('Next 3')], [5, t('Next 5')], [10, t('Next 10')], [-1, t('All unwatched')]];
+const aheadLabel = n => n ? T('Download ahead: {which}', { which: AHEAD().find(([v]) => v === +n)[1] }) : T('Download ahead');
+function aheadPick(pid, ad) {
+  const n = ad.ahead[pid] || 0;
+  return `<label class="pill pick${n ? ' on' : ''}" title="${esc(t('Keep the next unwatched videos of this playlist on this phone, to watch offline. Watched ones are removed and the next ones fetched.'))}">${I.dl}<span class="lbl">${aheadLabel(n)}</span>
+    <select data-ahead="${esc(String(pid))}" aria-label="${esc(t('Download ahead'))}">${AHEAD().map(([v, l]) => `<option value="${v}" ${n === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+}
+function autoSource(v) {               // where an automatic download came from, for the Downloads tab
+  if (!v.auto) return '';
+  const name = v.auto === 'smart' ? T('Smart download') : T('Ahead in {name}', { name: v.auto_name || '' });
+  return `<span>${name}</span><button class="link" data-act="dlkeep" title="${esc(t('Keep it until you remove it yourself'))}">${T('Keep')}</button>`;
+}
+
 function renderDownloads(d) {
   for (const k of Object.keys(DLJOBS)) delete DLJOBS[k];
   for (const p of d.pending) DLJOBS[p.vid] = p.job;
   const total = d.items.reduce((a, i) => a + i.size, 0);
   let h = libraryHead('downloads');
+  const ad = autoDl();
+  if (ad) {
+    const pls = Object.keys(ad.ahead).filter(id => B.playlists.some(p => String(p.id) === id)).length;
+    h += `<p class="fine dlauto">${ad.smart ? T('Smart downloads: {n} videos', { n: ad.smart }) : T('Smart downloads are off')} &middot; ${Tn(pls, 'Download ahead: {n} playlist', 'Download ahead: {n} playlists')} &middot; <a href="#/setup">${T('Settings')}</a></p>`;
+  }
   if (d.pending.length) h += `<h3 class="sechead">${T('Under way')}</h3><div class="rows" id="dlpending">${d.pending.map(v => { CARDS[v.vid] = v; return `<div class="r" data-vid="${v.vid}">
       <div class="name"><a href="#/v/${v.vid}"><b>${esc(ttl(v))}</b></a><div class="sub dlstate">${esc(dlState(v.job))}</div>
         <span class="progress"><i style="width:${Math.round((v.job.frac || 0) * 100)}%"></i></span></div>
@@ -997,7 +1022,7 @@ function renderDownloads(d) {
   if (d.items.length) {
     h += `<p class="fine dlsum">${Tn(d.items.length, '{n} video, {size}', '{n} videos, {size}', { size: fmtSize(total) })}${d.free != null ? ` &middot; ${T('{size} free', { size: fmtSize(d.free) })}` : ''}${T(". They play from the file, without a connection: when the server can't be reached, the app lists them.")}</p>
       <div id="dlgrid" class="grid">${d.items.map(v => card(v).replace('</div>' + kebab, `<div class="dlmeta">${[v.height ? v.height + 'p' : '', fmtSize(v.size)].filter(Boolean).join(' &middot; ')}
-        <button class="link" data-act="dlrm">${T('Remove')}</button></div></div>${kebab}`)).join('')}</div>`;
+        ${autoSource(v)}<button class="link" data-act="dlrm">${T('Remove')}</button></div></div>${kebab}`)).join('')}</div>`;
   } else if (!d.pending.length) {
     h += `<p class="empty">${T("Nothing downloaded. Use Download on a video's page or in the three-dot menu of any card; downloaded videos play from the file, without a connection.")}</p>`;
   }
@@ -1089,6 +1114,7 @@ async function pagePlaylist(id) {
     ${p.next && p.items.length > 12 ? `<button class="pill" data-act="jumpnext">${I.down} ${T('Up next')}</button>` : ''}
     ${p.yt_id ? `${B.has_key ? `<button class="pill" data-act="plsync" data-id="${p.id}" title="${esc(t('Add what is new on YouTube, drop what was removed there; your own changes here are kept'))}">${I.refresh} ${T('Sync with YouTube')}</button>` : ''}
       <a class="pill" href="https://www.youtube.com/playlist?list=${esc(p.yt_id)}" target="_blank" rel="noopener">${I.out} ${T('On YouTube')}</a>` : ''}
+    ${autoDl() ? aheadPick(p.id, autoDl()) : ''}
     <button class="pill ${p.pin ? 'on' : ''}" data-act="plpin" data-id="${p.id}" data-q="${p.pin ? 1 : 0}" data-name="${esc(p.name)}" title="${esc(p.pin ? t('Its next video is on the home page every day. Click to unpin.') : t('Show its next video on the home page every day'))}">${I.pin} ${p.pin ? T('Pinned to Home') : T('Pin to Home')}</button>
     <button class="pill" data-act="plquiet" data-id="${p.id}" data-q="${p.quiet ? 1 : 0}" data-name="${esc(p.name)}" title="${esc(p.quiet ? t('Kept off the home page. Click to let it back.') : t('Its next video is shown on the home page. Click to keep it off.'))}">${I.home} ${p.quiet ? T('Off Home') : T('On Home')}</button>
     <button class="pill danger" data-act="delpl" data-id="${p.id}">${I.trash} ${T('Delete playlist')}</button></div>`;
@@ -1191,7 +1217,29 @@ function nativeSettings() {
     ${nsw('gestures', T('Swipe and double-tap'), T('In the player: double-tap the left or right side to go back or ahead 10 seconds, and swipe up or down on the left for brightness, on the right for volume.'))}
     ${nsw('audio_only', T('Sound only'), T('Fetch the sound alone, without the picture: less data, and good for talks you only listen to. The player has a button to switch for one video.'))}
     <label class="setting"><span><b>${T('Picture quality')}</b><span>${T("The tallest picture the phone's player picks to start with; the player's menu changes it for one video.")}</span></span>
-      <select class="field" data-nat="quality" aria-label="${esc(t('Picture quality'))}">${[360, 480, 720, 1080, 1440, 2160].map(v => `<option value="${v}" ${+p.quality === v ? 'selected' : ''}>${v}p</option>`).join('')}</select></label>`;
+      <select class="field" data-nat="quality" aria-label="${esc(t('Picture quality'))}">${[360, 480, 720, 1080, 1440, 2160].map(v => `<option value="${v}" ${+p.quality === v ? 'selected' : ''}>${v}p</option>`).join('')}</select></label>
+    ${autoSettings()}`;
+}
+
+// Download ahead and Smart downloads, as this phone has them (autoDl())
+function autoSettings() {
+  const ad = autoDl();
+  if (!ad) return '';
+  const sel = (key, label, opts, cur) => `<select class="field" data-adl="${key}" aria-label="${esc(label)}">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const ahead = B.playlists.filter(p => ad.ahead[p.id]);
+  const n = v => v < 0 ? t('all unwatched') : t('next {n}', { n: v });
+  const when = ad.last ? new Date(ad.last * 1000).toLocaleString(LOC, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  return `<h3 class="sechead" id="autodl">${T('Automatic downloads')}</h3>
+    <label class="setting"><span><b>${T('Smart downloads')}</b><span>${T('Keeps some of your videos on this phone to watch offline: the next in Watch later, new uploads from channels you follow, and today\'s Home. Watched ones are removed and new ones fetched.')}</span></span>
+      ${sel('smart', t('Smart downloads'), [[0, t('Off')], [5, t('{n} videos', { n: 5 })], [10, t('{n} videos', { n: 10 })], [20, t('{n} videos', { n: 20 })]], ad.smart)}</label>
+    <div class="setting"><span><b>${T('Download ahead')}</b><span>${ahead.length
+      ? T('On for: {list}. Set on each playlist\'s page.', { list: H(ahead.map(p => `<a href="#/playlist/${p.id}">${esc(p.name)}</a> (${esc(n(ad.ahead[p.id]))})`).join(', ')) })
+      : T('Set on a playlist\'s page: it keeps the next unwatched videos of that playlist on this phone.')}</span></span></div>
+    <label class="setting"><span><b>${T('Use mobile data')}</b><span>${T('Off, automatic downloads wait for Wi-Fi.')}</span></span>
+      <input type="checkbox" class="switch" data-adl="mobile" ${ad.mobile ? 'checked' : ''}></label>
+    <label class="setting"><span><b>${T('Leave free')}</b><span>${T('Automatic downloads stop before the phone has less space free than this.')}</span></span>
+      ${sel('reserve', t('Leave free'), [1, 2, 5, 10].map(g => [g, g + ' GB']), ad.reserve)}</label>
+    ${when ? `<p class="fine">${T('Last looked at {when}.', { when })}${ad.error ? ' ' + T('The last try failed: {why}', { why: ad.error }) : ''}</p>` : ''}`;
 }
 
 function pageSetup() {
@@ -1594,6 +1642,7 @@ document.addEventListener('click', async e => {
       case 'dl': return await dlStart(vid);
       case 'dlstop': return await dlRemove(vid, true);
       case 'dlrm': return await dlRemove(vid, false);
+      case 'dlkeep': NATIVE.keepDownload(vid); toast(t('Kept until you remove it.')); return route();
       case 'showrel': tg.remove(); $('.watch').classList.remove('playing'); return;
       case 'seen': return await setWatched(vid, !(CARDS[vid] && CARDS[vid].watched));
       case 'list': e.stopPropagation(); return listPopup(vid, anchor, host);
@@ -1708,6 +1757,18 @@ document.addEventListener('change', async e => {
     const k = e.target.dataset.sb, a = e.target.value;
     try { await api('/settings', { sb: { [k]: a } }); B.sb[k] = a; toast(t('Saved.')); } catch (err) { fail(err); }
     return;
+  }
+  if (e.target.dataset.adl) {
+    NATIVE.setAutoDownload(e.target.dataset.adl, e.target.type === 'checkbox' ? String(e.target.checked) : e.target.value);
+    return toast(t('Saved.'));
+  }
+  if (e.target.dataset.ahead) {
+    const v = e.target.value;
+    NATIVE.setAutoDownload('pl:' + e.target.dataset.ahead, v);
+    e.target.closest('.pill').classList.toggle('on', v !== '0');
+    $('.lbl', e.target.closest('.pill')).innerHTML = aheadLabel(+v);
+    return toast(v === '0' ? t('Download ahead is off. Its downloads are removed, unless you kept them.')
+      : autoDl().mobile ? t('Downloading ahead.') : t('Downloading ahead, on Wi-Fi.'));
   }
   if (e.target.dataset.nat) {
     NATIVE.setPref(e.target.dataset.nat, e.target.type === 'checkbox' ? String(e.target.checked) : e.target.value);

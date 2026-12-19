@@ -27,10 +27,16 @@ import java.util.concurrent.Executors
  * MediaMuxer. Files are <dir>/<vid>.mp4, beside <vid>.json (title, channel, length, height, the server's SponsorBlock
  * answer) and <vid>.jpg (the thumbnail), so the offline screen can list and play them with no server; work in
  * progress lives in <dir>/.part.
+ *
+ * Downloads the phone makes by itself (AutoDownloads: Download ahead of a playlist, Smart downloads) are marked in their
+ * .json with "auto" (where they came from: "smart" or "pl:<playlist id>") and "auto_name" (the playlist's name);
+ * those, and only those, AutoDownloads takes away again. Asking for one by hand, or Keep, clears the mark.
  */
 object Downloads {
     class Job(@Volatile var state: String = "queued", @Volatile var frac: Double = 0.0, @Volatile var error: String? = null) {
         @Volatile var cancel = false
+        @Volatile var auto = false
+        var reserve = 0L  // an automatic download does not start unless this much room stays free after it
     }
 
     private val VID = Regex("[A-Za-z0-9_-]{11}")
@@ -39,25 +45,34 @@ object Downloads {
     private lateinit var app: Context
     val jobs = ConcurrentHashMap<String, Job>()
     private val worker = Executors.newSingleThreadExecutor()
+    /** The video the phone's player has now (NativePlayer), which AutoDownloads leaves alone: it may play from its file. */
+    @Volatile var playing: String? = null
+    /** Why the last automatic download failed, for AutoDownloads to report; failed ones are not kept as jobs. */
+    @Volatile var autoError: String? = null
 
     fun init(ctx: Context) {
         app = ctx.applicationContext
         dir = File(app.getExternalFilesDir(null) ?: app.filesDir, "downloads").apply { mkdirs() }
         // pieces of downloads that were under way when the app was last killed (not when only the screen was reopened)
-        if (jobs.isEmpty()) File(dir, ".part").listFiles()?.forEach { it.delete() }
+        if (jobs.isEmpty()) {
+            File(dir, ".part").listFiles()?.forEach { it.delete() }
+            DownloadService.clear(app)  // the progress of a run the system ended with the app, if it was left showing
+        }
     }
 
     fun file(vid: String) = File(dir, "$vid.mp4").takeIf { it.isFile }
     fun thumb(vid: String) = File(dir, "$vid.jpg").takeIf { it.isFile }
     fun meta(vid: String): JSONObject = runCatching { JSONObject(File(dir, "$vid.json").readText()) }.getOrElse { JSONObject() }
 
-    /** meta: {title, channel, dur, thumb} from the page. */
-    fun start(vid: String, quality: Int, meta: JSONObject) {
+    /** meta: {title, channel, dur, thumb} from the page, plus {auto, auto_name} from AutoDownloads (auto = true). */
+    fun start(vid: String, quality: Int, meta: JSONObject, auto: Boolean = false, reserve: Long = 0) {
         if (!VID.matches(vid)) return
+        if (!auto) keep(vid)  // asked for by hand: no longer the phone's to take away, if it was
         val old = jobs[vid]
-        if (old != null && old.state != "error" && !old.cancel) return
+        if (old != null && old.state != "error" && !old.cancel) { if (!auto) old.auto = false; return }
+        if (auto && file(vid) != null) return
         if (file(vid) == null) File(dir, "$vid.json").writeText(meta.toString())
-        val job = Job()
+        val job = Job().also { it.auto = auto; it.reserve = reserve }
         jobs[vid] = job
         DownloadService.update(app)
         worker.execute {
@@ -69,8 +84,14 @@ object Downloads {
                 fetch(vid, quality, job)
                 jobs.remove(vid, job)
             } catch (e: Throwable) {
+                val why = (e.message ?: e.javaClass.simpleName).take(300)
                 if (job.cancel) jobs.remove(vid, job)
-                else { job.state = "error"; job.error = (e.message ?: e.javaClass.simpleName).take(300) }
+                else if (job.auto) {
+                    jobs.remove(vid, job)
+                    autoError = why
+                    if (file(vid) == null) listOf("json", "jpg").forEach { File(dir, "$vid.$it").delete() }
+                }
+                else { job.state = "error"; job.error = why }
             } finally {
                 File(dir, ".part").listFiles()?.filter { it.name.startsWith(vid) }?.forEach { it.delete() }
                 DownloadService.update(app)
@@ -90,6 +111,24 @@ object Downloads {
         listOf("mp4", "json", "jpg").forEach { File(dir, "$vid.$it").delete() }
     }
 
+    /** Makes an automatic download an ordinary one, which only the user removes. */
+    fun keep(vid: String) {
+        val f = File(dir, "$vid.json")
+        if (!VID.matches(vid) || !f.isFile) return
+        val m = meta(vid)
+        if (m.has("auto")) { m.remove("auto"); m.remove("auto_name"); f.writeText(m.toString()) }
+    }
+
+    fun isAuto(vid: String) = meta(vid).has("auto")
+
+    /** The automatic downloads, finished or under way: vid -> where each came from. */
+    fun autos(): Map<String, String> {
+        val out = HashMap<String, String>()
+        (dir.listFiles() ?: emptyArray()).filter { it.isFile && it.name.endsWith(".json") && VID.matches(it.nameWithoutExtension) }
+            .forEach { f -> meta(f.nameWithoutExtension).optString("auto").takeIf { it.isNotEmpty() }?.let { out[f.nameWithoutExtension] = it } }
+        return out
+    }
+
     /** The finished downloads, newest first, and the jobs. The page's PTNative.downloads(). */
     fun json(): String {
         val items = (dir.listFiles() ?: emptyArray()).filter { it.isFile && it.name.endsWith(".mp4") && VID.matches(it.nameWithoutExtension) }
@@ -98,10 +137,11 @@ object Downloads {
                 JSONObject().put("vid", f.nameWithoutExtension).put("title", m.optString("title")).put("channel", m.optString("channel"))
                     .put("dur", m.opt("dur") ?: JSONObject.NULL).put("size", f.length()).put("height", m.opt("height") ?: JSONObject.NULL)
                     .put("ts", m.optDouble("ts").takeUnless { it.isNaN() } ?: (f.lastModified() / 1000.0))
+                    .apply { if (m.has("auto")) put("auto", m.optString("auto")).put("auto_name", m.optString("auto_name")) }
             }.sortedByDescending { it.getDouble("ts") }
         val js = JSONObject()
         jobs.forEach { (vid, j) ->
-            js.put(vid, JSONObject().put("state", j.state).put("frac", j.frac).apply { j.error?.let { put("error", it) } })
+            js.put(vid, JSONObject().put("state", j.state).put("frac", j.frac).put("auto", j.auto).apply { j.error?.let { put("error", it) } })
         }
         return JSONObject().put("items", org.json.JSONArray(items)).put("jobs", js)
             .put("free", runCatching { dir.usableSpace }.getOrNull() ?: JSONObject.NULL).toString()
@@ -140,12 +180,14 @@ object Downloads {
             val vLen = video.itagItem?.contentLength ?: -1
             val aLen = audio.itagItem?.contentLength ?: -1
             val share = if (vLen > 0 && aLen > 0) vLen.toDouble() / (vLen + aLen) else 0.85
+            room(job, 2 * (maxOf(vLen, 0) + maxOf(aLen, 0)))  // the two streams, and the file they are joined into
             get(video.content, v, job) { job.frac = it * share }
             get(audio.content, a, job) { job.frac = share + it * (1 - share) }
             mux(v, a, out)
             height = video.height
         } else {
             val m = Extractor.muxed(i) ?: throw IOException("YouTube offered no stream that makes an .mp4")
+            room(job, m.itagItem?.contentLength ?: 0)
             get(m.content, out, job) { job.frac = it }
             height = m.height
         }
@@ -154,6 +196,10 @@ object Downloads {
         val meta = File(dir, "$vid.json")
         val o = runCatching { JSONObject(meta.readText()) }.getOrElse { JSONObject() }
         meta.writeText(o.put("height", height).put("ts", System.currentTimeMillis() / 1000.0).toString())
+    }
+
+    private fun room(job: Job, need: Long) {
+        if (job.auto && job.reserve > 0 && dir.usableSpace - need < job.reserve) throw IOException("not enough free space")
     }
 
     /** Fetches `url` into `to` in CHUNK-sized ranges, reporting the fraction done. A range that breaks off (the
@@ -277,6 +323,12 @@ class DownloadService : Service() {
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
         }
 
+        /** Takes away a progress notification left by a process that was ended (a run in the background, where the
+         *  service could not start and the notification was posted on its own). */
+        fun clear(ctx: Context) {
+            synchronized(this) { if (ticker == null) runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(ID) } }
+        }
+
         /** Starts the service when a download is asked for; while any run, refreshes its notification; then ends it. */
         fun update(ctx: Context) {
             synchronized(this) {
@@ -289,7 +341,7 @@ class DownloadService : Service() {
                         Thread.sleep(2000)
                         // the last look and the stop are one step, so a download asked for meanwhile starts the service anew
                         val n = synchronized(this) {
-                            build(ctx).also { if (it == null) { ticker = null; ctx.stopService(Intent(ctx, DownloadService::class.java)) } }
+                            build(ctx).also { if (it == null) { ticker = null; ctx.stopService(Intent(ctx, DownloadService::class.java)); nm.cancel(ID) } }
                         } ?: break
                         runCatching { nm.notify(ID, n) }
                     }

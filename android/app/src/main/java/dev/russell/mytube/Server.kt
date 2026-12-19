@@ -61,6 +61,9 @@ object Server {
 
     fun get(path: String): String? = call(Request.Builder().url(origin + base + path).build())?.ifEmpty { null }
 
+    /** A POST of this profile, answered now or not at all (no outbox): the answer, "" if refused, or null. */
+    fun send(path: String, body: JSONObject): String? = post(base + path, body.toString())
+
     /** A watch report: sent now if the outbox is empty and the server answers, else queued. The server's answer or null.
      *  [path] includes its profile's prefix (the profile the video was started in, which the page may have left since). */
     fun report(path: String, body: JSONObject): String? {

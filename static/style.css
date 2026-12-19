@@ -94,6 +94,9 @@ main { margin-left: 240px; padding: 56px 24px 48px; min-height: 100vh; }
 .pill.solid:hover:not(:disabled) { background: var(--chip-on); opacity: .9; }
 .pill.on svg { color: var(--good); }
 .pill.danger { color: var(--bad); }
+.pill.pick { position: relative; padding-right: 12px; }   /* a pill that is a <select>: the select fills it, unseen */
+.pill.pick select { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font: inherit; }
+.pill.pick::after { content: '▾'; font-size: 11px; color: var(--muted); }
 .ibtn { width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; color: var(--muted); flex: none; }
 .ibtn:hover { background: var(--hover); color: var(--text); }
 .ibtn svg { width: 20px; height: 20px; }
@@ -280,6 +283,7 @@ body.native-on main { padding-top: 8px; }
 .dlmeta .link { font-size: 12px; }
 #dlpending .progress { margin-top: 6px; max-width: 420px; }
 .dlsum { margin: 16px 0 12px; }
+.dlauto { margin: 16px 0 0; }
 .watch h1 { font-size: 20px; line-height: 28px; font-weight: 700; margin: 12px 0 8px; overflow-wrap: anywhere; }
 .owner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .owner .who { display: flex; align-items: center; gap: 12px; min-width: 0; }

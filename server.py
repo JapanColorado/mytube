@@ -1570,6 +1570,67 @@ def cards(payload: dict = Body(default={})):
     return {"items": [card(v, st) for v in vids if st.available(v)]}
 
 
+DL_AHEAD_ALL = 50   # a playlist set to download "all unwatched" stops at this many
+DL_SMART_MAX = 50
+
+
+def dl_plan(c, ahead, smart, have):
+    """What the phone's automatic downloads should hold (android/AutoDownloads.kt asks for it every few hours, and
+    keeps the settings: they are each phone's own). `ahead` is {playlist id: how many of its next unwatched videos},
+    0 or less meaning all of them; `smart` is how many Smart downloads: taken in turn from the next of Watch later,
+    the newest uploads of followed channels (as on Home: not quiet channels, not over the length limit) and today's
+    Home page. `have` are the automatic downloads already on the phone: those the user has started and not finished
+    come back in `keep`, so the phone does not take one away mid-watch. The phone removes every other automatic
+    download that is not in `items`, which is how a watched one makes room for the next."""
+    st = snapshot(c)
+    done = set(st.watched) | st.hidden | {v for v, r in st.ratings.items() if r < 0}
+    ok = lambda v: v not in done and st.available(v)  # noqa: E731
+    items, seen = [], set()
+
+    def add(v, src, name=""):
+        if v not in seen:
+            seen.add(v)
+            e = st.videos[v]
+            items.append({"vid": v, "title": e["title"], "channel": e["channel"], "dur": e["dur"],
+                          "thumb": f"https://i.ytimg.com/vi/{v}/hqdefault.jpg", "src": src, "name": name})
+
+    pls = {str(p["id"]): p for p in playlist_rows(c)}  # ids of old playlists are numbers
+    for pid, n in ahead.items():
+        p = pls.get(pid)
+        if not p:
+            continue
+        n = DL_AHEAD_ALL if n <= 0 else min(n, DL_AHEAD_ALL)
+        for v in [v for v in p["vids"] if ok(v)][:n]:
+            add(v, "pl:" + pid, p["name"])
+
+    if smart > 0:
+        later = [v for v in (pls.get(str(st.later_id)) or {"vids": []})["vids"] if ok(v)]
+        mine = [e for e in st.videos.values() if e["upload"] and e["channel"] in st.follows and e["channel"] not in st.quiet
+                and not (st.home_max_len and (e["dur"] or 0) > st.home_max_len) and ok(e["vid"])
+                and (e["published"] or "") >= (date.today() - timedelta(days=RECENT_DAYS)).isoformat()]
+        uploads = [e["vid"] for e in sorted(mine, key=lambda e: e["published"] or "", reverse=True)]
+        mix = build_mix(c)
+        home = [v["vid"] for v in mix["lead"] + mix["items"] if ok(v["vid"])]
+        lists, k, smart = [later, uploads, home], 0, min(smart, DL_SMART_MAX)
+        while k < smart and any(lists):
+            for xs in lists:
+                while xs and xs[0] in seen:
+                    xs.pop(0)
+                if xs and k < smart:
+                    add(xs.pop(0), "smart")
+                    k += 1
+    keep = [v for v in have if isinstance(v, str) and v in st.progress and v not in st.watched]
+    return {"items": items, "keep": keep, "quality": st.dl_quality}
+
+
+@app.post("/api/dl/plan")
+def download_plan(payload: dict = Body(default={})):
+    maybe_refresh_in_background()  # the phone's run every few hours keeps the uploads fresh for the next one
+    ahead = {str(k): to_int(v) or 0 for k, v in (payload.get("ahead") or {}).items()}
+    with db() as c:
+        return dl_plan(c, ahead, to_int(payload.get("smart")) or 0, (payload.get("have") or [])[:500])
+
+
 @app.post("/api/learn")
 def learn(payload: dict = Body(default={})):
     """Make videos known by id, so that saving, rating or opening them works like for any other (for Claude's MCP

@@ -74,7 +74,7 @@ class NativePlayer(private val act: MainActivity) {
     @Volatile var dur = 0.0; private set
     @Volatile var playing = false; private set
 
-    var vid: String? = null; private set
+    var vid: String? = null; private set(v) { field = v; Downloads.playing = v }
     private var profile = ""  // the language profile (Server.base) the video was started in: its reports go there
     private var gen = 0                // bumped per video, so late answers about an earlier one are dropped
     private var title = ""; private var channel = ""; private var thumb = ""
