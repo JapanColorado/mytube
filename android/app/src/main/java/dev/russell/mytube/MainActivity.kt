@@ -257,11 +257,12 @@ class MainActivity : Activity() {
         // Google turns away sign-ins from an app's WebView, which it knows by these two marks in the user agent
         w.settings.userAgentString = w.settings.userAgentString.replace("; wv", "").replace(Regex(" Version/\\d+\\.\\d+"), "")
         w.webViewClient = object : WebViewClient() {
-            // Signed in, Google sends the browser on to YouTube: the cookies are set by then, and YouTube's own
-            // pages (its home feed) are not something this app shows.
+            // Signed in, Google sends the browser on to YouTube's own pages (its home feed), which are not something
+            // this app shows. On the way it passes accounts.youtube.com and youtube.com/signin, the two pages that
+            // set YouTube's cookies: those must load, or Google is signed in and YouTube is not.
             private fun arrived(view: WebView, url: String): Boolean {
                 val u = Uri.parse(url)
-                if (!u.host.orEmpty().endsWith("youtube.com") || u.path.orEmpty().startsWith("/signin")) return false
+                if (u.host !in setOf("www.youtube.com", "m.youtube.com") || u.path.orEmpty().startsWith("/signin")) return false
                 view.stopLoading()
                 view.post { closeYouTubeSignIn() }
                 return true
