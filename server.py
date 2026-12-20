@@ -61,12 +61,13 @@ _dicts = {}  # lang -> (the file's mtime, its contents)
 
 
 def profiles():
-    """{prefix: {lang, name, english, region}}: "" is the default, English."""
-    out = {"": {"lang": "en", "name": "English", "english": "English", "region": None}}
+    """{prefix: {lang, name, english, region, color}}: "" is the default, English. color is the tab icon's (that of
+    the profile's phone app, android/app/src/<lang>/res), None for the default teal."""
+    out = {"": {"lang": "en", "name": "English", "english": "English", "region": None, "color": None}}
     for f in sorted(I18N.glob("*.json")):
         meta = lang_dict(f.stem).get("_meta") or {}
         out[f.stem] = {"lang": f.stem, "name": meta.get("name") or f.stem, "english": meta.get("english") or f.stem,
-                       "region": meta.get("region")}
+                       "region": meta.get("region"), "color": meta.get("color")}
     return out
 
 
@@ -2353,6 +2354,8 @@ def index():
     page = (ROOT / "static" / "index.html").read_text("utf-8")
     js = json.dumps(pt, ensure_ascii=False).replace("</", "<\\/")
     page = page.replace('<html lang="en">', f'<html lang="{all_[p]["lang"]}">', 1)
+    if all_[p]["color"]:  # the tab icon in the colour of the profile's phone app
+        page = page.replace("fill='%230b8574'", "fill='" + all_[p]["color"].replace("#", "%23") + "'", 1)
     page = page.replace('<script src="/static/app.js">', f'<script>window.PT = {js};</script>\n<script src="/static/app.js">', 1)
     return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 

@@ -2,7 +2,8 @@
  "_meta": {
   "name": "日本語",
   "english": "Japanese",
-  "region": "JP"
+  "region": "JP",
+  "color": "#BC002D"
  },
  "Menu": "メニュー",
  "MyTube home": "マイチューブ ホーム",
