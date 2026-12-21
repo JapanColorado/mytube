@@ -13,6 +13,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -53,7 +60,8 @@ import kotlin.concurrent.thread
  * Access; the login, by a code emailed to the owner, happens in the WebView too), with a few things only the phone
  * can do. Videos play in the app's own player (NativePlayer), which sits above the page while one plays, and fills
  * the screen in landscape or picture in picture. Downloads stay on the phone (Downloads). When the server cannot be
- * reached, a native screen lists the downloads instead, and they play from the file.
+ * reached, a native screen lists the downloads instead, and they play from the file: at once when the phone has no
+ * connection, after SLOW_MS when the page hangs, and from the launcher shortcut "Downloads" without the page at all.
  */
 @UnstableApi
 class MainActivity : Activity() {
@@ -85,16 +93,42 @@ class MainActivity : Activity() {
         thread { File(filesDir, "chaquopy").takeIf { it.isDirectory }?.deleteRecursively() }
         root = FrameLayout(this)
         setContentView(root)
+        addShortcuts()
         show()
+        when {
+            intent?.action == ACTION_DOWNLOADS -> showOffline(Away.DOWNLOADS)  // the launcher shortcut: no page at all
+            !online() -> { showOffline(Away.FAILED, waiting = true); load() }  // the downloads at once; the page if it comes
+            else -> load()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)  // start() reads it
-        if (BuildConfig.DEBUG && intent.hasExtra("server")) {  // a debug build pointed at another server
+        if (intent.action == ACTION_DOWNLOADS) showOffline(Away.DOWNLOADS)
+        else if (BuildConfig.DEBUG && intent.hasExtra("server")) {  // a debug build pointed at another server
             Server.init(applicationContext, intent)
             retry()
         } else if (intent.hasExtra(EXTRA_PATH)) retry()
+    }
+
+    /** The launcher icon's long-press menu: Downloads, which opens the offline screen without loading the page. */
+    private fun addShortcuts() {
+        val sm = getSystemService(ShortcutManager::class.java) ?: return
+        val s = ShortcutInfo.Builder(this, "downloads")
+            .setShortLabel("Downloads")
+            .setIcon(Icon.createWithResource(this, R.drawable.ic_shortcut_downloads))
+            .setIntent(Intent(ACTION_DOWNLOADS).setClass(this, MainActivity::class.java))
+            .build()
+        runCatching { sm.dynamicShortcuts = listOf(s) }
+    }
+
+    /** Whether Android has a working connection to the internet (it checked that this one reaches Google). */
+    private fun online(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     override fun onResume() {
@@ -167,16 +201,22 @@ class MainActivity : Activity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) showOffline()
+                if (request.isForMainFrame) loadFailed()
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                 // 502/530 and friends: Cloudflare is there but the tunnel or the server is not
-                if (request.isForMainFrame && response.statusCode >= 500 && ours(request.url)) showOffline()
+                if (request.isForMainFrame && response.statusCode >= 500 && ours(request.url)) loadFailed()
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                failed = false
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (url.startsWith(origin) && offline == null) {
+                if (failed || !ours(Uri.parse(url))) return
+                arrived()  // the page, or the Access login on the way to it
+                if (url.startsWith(origin)) {
                     CookieManager.getInstance().flush()
                     thread { Server.flush() }  // watch reports made while the server was out of reach
                 }
@@ -225,15 +265,51 @@ class MainActivity : Activity() {
         web = w
         native = np
         playerBox = box
-        w.loadUrl(start())
     }
 
-    /** Back from the offline screen to the page. */
+    // ---- loading the page, with the downloads standing in while it does not come
+
+    private val main = Handler(Looper.getMainLooper())
+    private var failed = false     // the page being loaded failed
+    private var pageUp = false     // the page (or the Access login) loaded, and has not been lost since
+    /** The page has not come after [SLOW_MS]: show the downloads meanwhile, as on a network that hangs. */
+    private val slow = Runnable { if (!pageUp && offline == null) showOffline(Away.SLOW, waiting = true) }
+
+    private fun load() {
+        failed = false
+        pageUp = false
+        main.removeCallbacks(slow)
+        main.postDelayed(slow, SLOW_MS)
+        web?.loadUrl(start())
+    }
+
+    private fun loadFailed() {
+        failed = true
+        pageUp = false
+        main.removeCallbacks(slow)
+        showOffline(Away.FAILED)
+    }
+
+    /** The page came. It replaces a screen that stood in for it, unless a download is playing from that screen
+     *  (then it does once the player closes, in showPlayer). */
+    private fun arrived() {
+        pageUp = true
+        main.removeCallbacks(slow)
+        if (waiting && playerBox?.visibility != View.VISIBLE) closeOffline()
+    }
+
+    /** Back from the offline screen to the page, loading it again. */
     private fun retry() {
         native?.stop()  // a download playing from the offline screen: the page does not know it, so it could not stop it
+        closeOffline()
+        load()
+    }
+
+    private fun closeOffline() {
         offline?.let { content.removeView(it) }
         offline = null
-        web?.loadUrl(start())
+        away = null
+        waiting = false
     }
 
     // ---- signing in to YouTube
@@ -321,26 +397,44 @@ class MainActivity : Activity() {
 
     // ---- offline: the downloads, which play from the file
 
-    fun showOffline() = runOnUiThread {
+    /** Why the downloads screen is up: the page failed, the page is slow to come, or the user asked for it (the
+     *  launcher shortcut). */
+    private enum class Away { FAILED, SLOW, DOWNLOADS }
+    private var away: Away? = null
+    /** The page is still loading behind the screen, and replaces it when it comes (arrived). */
+    private var waiting = false
+
+    private fun showOffline(why: Away = Away.FAILED, waiting: Boolean = false) = runOnUiThread {
+        if (away == Away.DOWNLOADS && why != Away.DOWNLOADS) return@runOnUiThread  // asked for: it stays until left
+        this.waiting = waiting
+        if (offline != null && away == why) return@runOnUiThread  // already up, scrolled where the user left it
         offline?.let { content.removeView(it) }
+        away = why
         val bg = Color.parseColor("#0F0F0F")
         val muted = Color.parseColor("#AAAAAA")
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(24), dp(16), dp(24)) }
         fun label(s: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply {
             text = s; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD
         }
-        list.addView(label("Can't reach MyTube", 22f, bold = true))
-        list.addView(label("No connection to the server. Downloaded videos still play.", 14f, muted).apply { setPadding(0, dp(6), 0, dp(12)) })
+        val (head, sub) = when (why) {
+            Away.FAILED -> "Can't reach MyTube" to "No connection to the server. Downloaded videos still play."
+            Away.SLOW -> "MyTube is slow to load" to "Still trying. Downloaded videos play meanwhile."
+            Away.DOWNLOADS -> "Downloads" to null
+        }
+        list.addView(label(head, 22f, bold = true))
+        sub?.let { list.addView(label(it, 14f, muted).apply { setPadding(0, dp(6), 0, 0) }) }
         list.addView(Button(this).apply {
-            text = "Try again"; isAllCaps = false; setTextColor(Color.BLACK)
+            text = if (why == Away.DOWNLOADS) "Open MyTube" else "Try again"
+            isAllCaps = false; setTextColor(Color.BLACK)
             background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(Color.parseColor("#3FCFB9")) }
-            setOnClickListener { retry() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+            setOnClickListener { if (why == Away.DOWNLOADS && pageUp) leaveDownloads() else retry() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { topMargin = dp(12) })
         val items = runCatching { JSONObject(Downloads.json()).getJSONArray("items") }.getOrNull()
         if (items == null || items.length() == 0) {
             list.addView(label("Nothing downloaded on this phone.", 14f, muted).apply { setPadding(0, dp(24), 0, 0) })
         } else {
-            list.addView(label("Downloads", 16f, bold = true).apply { setPadding(0, dp(28), 0, dp(8)) })
+            if (why != Away.DOWNLOADS) list.addView(label("Downloads", 16f, bold = true).apply { setPadding(0, dp(28), 0, dp(8)) })
+            else list.addView(View(this), LinearLayout.LayoutParams(1, dp(16)))
             for (k in 0 until items.length()) {
                 val o = items.getJSONObject(k)
                 val vid = o.getString("vid")
@@ -364,6 +458,12 @@ class MainActivity : Activity() {
         val v = ScrollView(this).apply { setBackgroundColor(bg); isFillViewport = true; addView(list) }
         content.addView(v, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         offline = v
+    }
+
+    /** From the downloads the user asked for back to the page, which is already there. */
+    private fun leaveDownloads() {
+        native?.stop()  // a download playing from the screen: the page does not know it, so it could not stop it
+        closeOffline()
     }
 
     private fun playDownload(vid: String, title: String, channel: String) {
@@ -414,6 +514,7 @@ class MainActivity : Activity() {
             full = false
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             window.attributes = window.attributes.apply { screenBrightness = -1f }  // a swipe's brightness ends with the video
+            if (waiting && pageUp) closeOffline()  // the page came while a download played from the offline screen
         }
         layoutPlayer()
         updatePip()
@@ -526,7 +627,7 @@ class MainActivity : Activity() {
             }
         }
         /** The page lost the server after it loaded: show the downloads instead. */
-        @JavascriptInterface fun offline() = showOffline()
+        @JavascriptInterface fun offline() = runOnUiThread { pageUp = false; showOffline() }
         /** The phone's YouTube sign-in, which YouTube's player in the page carries (see showYouTubeSignIn). */
         @JavascriptInterface fun youtubeSignedIn(): Boolean = this@MainActivity.youtubeSignedIn()
         @JavascriptInterface fun youtubeSignIn() = runOnUiThread { showYouTubeSignIn() }
@@ -564,6 +665,7 @@ class MainActivity : Activity() {
             full -> setFullscreen(false)
             fullscreen != null -> fullscreenDone?.onCustomViewHidden()
             offline != null && playerBox?.visibility == View.VISIBLE -> native?.stop()
+            away == Away.DOWNLOADS && pageUp -> leaveDownloads()
             offline == null && w != null && w.canGoBack() -> w.goBack()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
@@ -575,6 +677,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(slow)
         native?.stop()
         native?.release()
         native = null
@@ -594,6 +697,10 @@ class MainActivity : Activity() {
         /** The page (path from the server's root) another profile's app hands over to this one. */
         private const val EXTRA_PATH = "path"
         private const val ASK_NOTIFY = 3
+        /** The launcher shortcut "Downloads" (addShortcuts). */
+        private const val ACTION_DOWNLOADS = "dev.russell.mytube.DOWNLOADS"
+        /** How long the page may take before the downloads show in its place while it goes on loading. */
+        private const val SLOW_MS = 8000L
         /** Google's sign-in for YouTube, ending on YouTube's own page that sets its cookies and goes on to "/". */
         private const val YOUTUBE_SIGN_IN = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true" +
             "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3D%252F"

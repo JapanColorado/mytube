@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- whether there is a connection at all, so the downloads show at once without one -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- playing on in the background and with the screen off; downloading in the background -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
