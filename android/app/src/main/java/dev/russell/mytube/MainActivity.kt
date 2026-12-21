@@ -209,9 +209,8 @@ class MainActivity : Activity() {
                 if (request.isForMainFrame && response.statusCode >= 500 && ours(request.url)) loadFailed()
             }
 
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                failed = false
-            }
+            // (no reset of `failed` in onPageStarted: WebView calls it when the navigation commits, after
+            // onReceivedHttpError, so a 5xx page would count as arrived. load() resets it.)
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (failed || !ours(Uri.parse(url))) return
@@ -462,14 +461,14 @@ class MainActivity : Activity() {
 
     /** From the downloads the user asked for back to the page, which is already there. */
     private fun leaveDownloads() {
-        native?.stop()  // a download playing from the screen: the page does not know it, so it could not stop it
+        if (native?.fromPage == false) native?.stop()  // a download playing from the screen: the page could not stop it
         closeOffline()
     }
 
     private fun playDownload(vid: String, title: String, channel: String) {
         val j = JSONObject().put("vid", vid).put("title", title).put("channel", channel).put("start", Server.position(vid))
         Downloads.thumb(vid)?.let { j.put("thumb", Uri.fromFile(it).toString()) }
-        native?.play(j)
+        native?.play(j, byPage = false)
     }
 
     private fun fmtDur(s: Double): String {
@@ -591,7 +590,7 @@ class MainActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface fun play(json: String) = runOnUiThread { native?.play(JSONObject(json)) }
-        @JavascriptInterface fun stop() = runOnUiThread { native?.stop() }
+        @JavascriptInterface fun stop() = runOnUiThread { native?.takeIf { it.fromPage }?.stop() }  // not a download the offline screen plays
         @JavascriptInterface fun pause() = runOnUiThread { native?.pause() }
         @JavascriptInterface fun resume() = runOnUiThread { native?.resume() }
         @JavascriptInterface fun seek(t: Double) = runOnUiThread { native?.seekTo(t) }
@@ -664,7 +663,7 @@ class MainActivity : Activity() {
             signIn != null -> signInWeb?.takeIf { it.canGoBack() }?.goBack() ?: closeYouTubeSignIn()
             full -> setFullscreen(false)
             fullscreen != null -> fullscreenDone?.onCustomViewHidden()
-            offline != null && playerBox?.visibility == View.VISIBLE -> native?.stop()
+            offline != null && playerBox?.visibility == View.VISIBLE -> native?.stopForPage()
             away == Away.DOWNLOADS && pageUp -> leaveDownloads()
             offline == null && w != null && w.canGoBack() -> w.goBack()
             else -> @Suppress("DEPRECATION") super.onBackPressed()

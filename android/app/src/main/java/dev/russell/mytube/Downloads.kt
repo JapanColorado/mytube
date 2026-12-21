@@ -85,7 +85,11 @@ object Downloads {
                 jobs.remove(vid, job)
             } catch (e: Throwable) {
                 val why = (e.message ?: e.javaClass.simpleName).take(300)
-                if (job.cancel) jobs.remove(vid, job)
+                if (job.cancel) {
+                    jobs.remove(vid, job)
+                    // removed while extras() was writing: it may have put the .json and .jpg back
+                    if (jobs[vid] == null && file(vid) == null) listOf("json", "jpg").forEach { File(dir, "$vid.$it").delete() }
+                }
                 else if (job.auto) {
                     jobs.remove(vid, job)
                     autoError = why

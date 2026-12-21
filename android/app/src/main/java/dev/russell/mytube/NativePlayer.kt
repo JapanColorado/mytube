@@ -53,7 +53,7 @@ import kotlin.math.min
  * quality and speed menu, a sound-only mode, double-tap to seek and swipes for brightness and volume.
  *
  * The page asks for it through the JS bridge in MainActivity (PTNative.play) and hears back through
- * window.ptNative('ended' | 'error', ...); the offline screen starts downloads in it directly. Like the web player it
+ * window.ptNative('ended' | 'error' | 'stopped', ...); the offline screen starts downloads in it directly. Like the web player it
  * reports to the server every 15 seconds where it is and how long it played (through Server, which keeps what does
  * not get through for later), marks the video watched at 90%, and on the end closes and hands over to the page's
  * stop screen, if a page is showing.
@@ -180,8 +180,13 @@ class NativePlayer(private val act: MainActivity) {
 
     // ---- the page's commands
 
-    fun play(j: JSONObject) {
-        if (vid != null) stop()
+    /** Whether the page started the video playing (else the offline screen did): only the page's own videos are
+     *  reported back to it, and the page may only stop its own. */
+    var fromPage = true; private set
+
+    fun play(j: JSONObject, byPage: Boolean = true) {
+        if (vid != null) { if (byPage) stop() else stopForPage() }
+        fromPage = byPage
         gen++
         profile = Server.base
         vid = j.getString("vid"); title = j.optString("title"); channel = j.optString("channel"); thumb = j.optString("thumb")
@@ -209,6 +214,15 @@ class NativePlayer(private val act: MainActivity) {
         if (vid == null) return
         if (dur > 0) report()  // not while still loading: a report without a length would erase the resume position
         close()
+    }
+
+    /** Stopped by the app rather than by the page (Back on the offline screen, or a download played from it): a page
+     *  that started the video is told, so that it lets go of its player instead of waiting for an end. */
+    fun stopForPage() {
+        val tell = vid != null && fromPage
+        val at = pos
+        stop()
+        if (tell) act.js("window.ptNative && ptNative('stopped', $at)")
     }
 
     fun pause() = exo.pause()
@@ -420,12 +434,13 @@ class NativePlayer(private val act: MainActivity) {
     private fun ended() {
         markWatched()
         val g = gen
-        report { t -> if (g == gen) { close(); act.js("ptNative('ended', ${t ?: "null"})") } }
+        report { t -> if (g == gen) { val tell = fromPage; close(); if (tell) act.js("ptNative('ended', ${t ?: "null"})") } }
     }
 
     private fun fail(why: String) {
+        val tell = fromPage
         close()
-        act.js("ptNative('error', ${JSONObject.quote(why)})")
+        if (tell) act.js("ptNative('error', ${JSONObject.quote(why)})")
     }
 
     private fun close() {

@@ -285,6 +285,7 @@ async function pageMix(p) {
   let lead = '';
   if (v) {
     CARDS[v.vid] = v;
+    dlMark(v);   // (it is drawn here rather than by card(), which does this for the others)
     lead = `<div class="lead card ${v.watched ? 'seen' : ''}" data-vid="${v.vid}">
       ${thumbBox(v, 'hqdefault')}
       <div class="body"><div class="text">
@@ -364,8 +365,7 @@ async function pageVideo(vid, autoplay, pl) {
   CARDS[v.vid] = v;
   pageTitle = ttl(v);
   let h = `<div class="watch"><div class="primary ${v.watched ? 'seen' : ''}" data-vid="${v.vid}">
-    <div id="player" class="player"><a class="poster" href="${vhref(v, true)}" data-act="play" aria-label="${esc(t('Play video'))}">
-      ${timg(v, 'hqdefault', false)}<span class="play">${I.play}</span>${v.dur ? `<span class="dur">${fmtDur(v.dur)}</span>` : ''}</a></div>
+    <div id="player" class="player">${posterHtml(v)}</div>
     <div id="subs" class="subs" hidden></div>
     <h1 data-tt title="${esc(tip(v))}">${esc(ttl(v))}</h1>
     <div class="owner">
@@ -452,6 +452,9 @@ function loadYT() {
   });
   return ytApi;
 }
+// What the player box shows before a video plays: its picture, to click.
+const posterHtml = v => `<a class="poster" href="${vhref(v, true)}" data-act="play" aria-label="${esc(t('Play video'))}">
+      ${timg(v, 'hqdefault', false)}<span class="play">${I.play}</span>${v.dur ? `<span class="dur">${fmtDur(v.dur)}</span>` : ''}</a>`;
 function stopPlayer() {
   clearInterval(progTimer); clearInterval(sbTimer); clearInterval(uiTimer); clearInterval(subsTimer);
   if (pctl) { pctl.off(); pctl = null; }
@@ -487,9 +490,11 @@ function saveCaptions(on) {
   api('/settings', { captions: on }).then(s => { B.settings = s; }).catch(() => { /* still so for this video */ });
 }
 
-function ytBackend(vid, start, on) {
+function ytBackend(vid, start, on, box) {
   return loadYT().then(YT => new Promise((res, rej) => {
-    if (!$('#yt')) return rej(new Error('gone'));   // navigated away while the player script loaded
+    // this call's own box: another video's page may have made a #yt of its own while the player script loaded
+    const el = box && box.isConnected && $('#yt', box);
+    if (!el) return rej(new Error('gone'));   // navigated away while the player script loaded
     // Captions. The IFrame API's captions module is undocumented, and YouTube has ideas of its own: it switches
     // captions on unasked on some videos (dubbed ones, with a track made from the dubbing), and c pressed in the
     // frame toggles them without asking the page. The player says what shows through its "captionschanged"
@@ -539,7 +544,7 @@ function ytBackend(vid, start, on) {
         own();
       }
     };
-    const p = new YT.Player('yt', {
+    const p = new YT.Player(el, {
       // www.youtube.com rather than youtube-nocookie.com: the frame then carries the YouTube login, which gets
       // it past the "confirm you're not a bot" check YouTube puts on VPN addresses (and it shows as error 150).
       host: 'https://www.youtube.com', videoId: vid, width: '100%', height: '100%',
@@ -588,7 +593,9 @@ function ytBackend(vid, start, on) {
   }));
 }
 
-// The phone's player calls back through window.ptNative(event, data): 'ended' with today's tally, 'error' with why.
+// The phone's player calls back through window.ptNative(event, data): 'ended' with today's tally, 'error' with why,
+// 'stopped' with the position when the app stopped the page's video itself (Back on its offline screen, or a download
+// played from there).
 // 'youtube' says the phone's YouTube sign-in changed (data: signed in now); 'subs' answers PTNative.subtitles().
 window.ptNative = (ev, data) => {
   if (ev === 'subs') return subsIn(data);
@@ -604,7 +611,7 @@ window.ptNative = (ev, data) => {
 const ytSigned = () => NATIVE && typeof NATIVE.youtubeSignedIn === 'function' ? !!NATIVE.youtubeSignedIn() : null;
 function nativeBackend(vid, start, on) {
   const v = CARDS[vid] || {};
-  nativeOn = { ended: today => on.ended(today), error: why => on.error(why) };
+  nativeOn = { ended: today => on.ended(today), error: why => on.error(why), stopped: at => on.stopped(at) };
   NATIVE.play(JSON.stringify({ vid, start, title: ttl(v), channel: v.channel || '', speed: B.speed, thumb: thumb(v, 'hqdefault') }));
   document.body.classList.add('native-on');
   scrollTo(0, 0);
@@ -612,7 +619,7 @@ function nativeBackend(vid, start, on) {
     native: true,
     time: () => NATIVE.position(), dur: () => NATIVE.duration(), playing: () => NATIVE.playing(),
     seek: t => NATIVE.seek(t), play: () => NATIVE.resume(), pause: () => NATIVE.pause(),
-    destroy: () => { nativeOn = null; NATIVE.stop(); document.body.classList.remove('native-on'); },
+    destroy: () => { const mine = nativeOn; nativeOn = null; if (mine) NATIVE.stop(); document.body.classList.remove('native-on'); },
   });
 }
 
@@ -662,6 +669,17 @@ async function startPlayer(vid) {
       stopPlayer();
       stopScreen(vid, today);
     },
+    stopped: at => {   // the phone stopped it (nativeBackend only): back to the picture, to start again from there
+      nativeOn = null;   // it is stopped already; the player's destroy must not stop whatever the phone plays now
+      if (done || $('#player') !== box) return;
+      done = true;
+      flushProgress = null;   // the phone reported its own progress
+      stopPlayer();
+      delete box.dataset.on;
+      if (at > 0) v.resume = at;
+      if (watch) watch.classList.remove('playing');
+      box.innerHTML = posterHtml(v);
+    },
     error: why => {
       if (done || !$('#player') || $('#player') !== box) return;
       const native = player && player.native;
@@ -680,7 +698,7 @@ async function startPlayer(vid) {
   };
   const make = NATIVE && !v.noNative ? nativeBackend : ytBackend;
   let p;
-  try { p = await make(vid, start, on); } catch (e) {
+  try { p = await make(vid, start, on, box); } catch (e) {
     if (e.message === 'gone') return;
     return on.error(make === ytBackend ? t('Sorry, {why}.', { why: e.message }) : e.message);
   }
@@ -1462,7 +1480,7 @@ async function route() {
   closePopup();
   if (NATIVE) dlNative();   // what is downloaded on this phone, for the cards about to be drawn
   pageTitle = '';
-  const slow = setTimeout(() => document.body.classList.add('loading'), 150);   // a thin bar, only when a page is slow to arrive
+  const slow = setTimeout(() => { if (my === routeSeq) document.body.classList.add('loading'); }, 150);   // a thin bar, only when a page is slow to arrive
   document.body.classList.remove('drawer');
   const [path, qs = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const p = Object.fromEntries(new URLSearchParams(qs));

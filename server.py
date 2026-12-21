@@ -578,6 +578,7 @@ def refresh_uploads():
         with db() as c:
             follows = [(r[0], channel_id_for(c, r[0], r[1])) for r in c.execute("select channel, channel_id from follows").fetchall()]
             known = {r[0] for r in c.execute("select vid from videos where upload=1")}
+            asked = float(kv_get(c, "last_refresh", 0) or 0)
 
         def one(f):
             name, cid = f
@@ -622,7 +623,9 @@ def refresh_uploads():
                                       "pub": e["pub"], "views": e["views"]}
                 add_video(c, vid, i, upload=1, channel=name)
                 added += 1
-            kv_set(c, "last_refresh", time.time())
+            # not when a channel was followed during this run (that sets 0): it was not in the list read above
+            if asked == 0 or float(kv_get(c, "last_refresh", 0) or 0) != 0:
+                kv_set(c, "last_refresh", time.time())
     return {"added": added, "errors": errors}
 
 
@@ -721,8 +724,8 @@ def suggestions(st):
         row = st.suggest.get(x) or {}
         if s < SUGGEST_MIN or row.get("dismissed"):
             continue
-        if row.get("ts") and not row.get("name"):
-            continue
+        if row.get("ts") and not row.get("name") and row["ts"] > time.time() - SUGGEST_EVERY:
+            continue  # its feed answered 404 lately: refresh_suggest tries it again once that is old
         lang = theirs[x].most_common(1)[0][0] if theirs[x] else row.get("lang")
         if langs and lang and lang not in langs:
             continue
@@ -869,9 +872,14 @@ def maybe_refresh_in_background():
         due_sug = now - float(kv_get(c, "last_suggest_try", 0)) >= SUGGEST_EVERY
         if not (due_up or due_cat or due_sug) or not _bg_lock.acquire(blocking=False):
             return
-        for k, due in (("last_refresh", due_up), ("last_catalog", due_cat), ("last_suggest_try", due_sug)):
-            if due:
-                kv_set(c, k, now)
+        try:
+            for k, due in (("last_refresh", due_up), ("last_catalog", due_cat), ("last_suggest_try", due_sug)):
+                if due:
+                    kv_set(c, k, now)
+            c.commit()
+        except BaseException:  # (e.g. the database locked): let the next page try again, rather than never
+            _bg_lock.release()
+            raise
 
     def run():
         try:
@@ -1344,7 +1352,8 @@ def set_watched(vid: str, payload: dict = Body(default={})):
     at = report_time(payload)
     with db() as c:
         if payload.get("watched", True):
-            c.execute("insert or ignore into watched(vid, ts) values(?, ?)", (vid, at))
+            # watched here too: no longer only the Takeout import's, which /api/takeout/forget would take back
+            c.execute("insert into watched(vid, ts) values(?, ?) on conflict(vid) do update set src=null", (vid, at))
             c.execute("delete from progress where vid=? and ts <= ?", (vid, at))
         else:
             c.execute("delete from watched where vid=?", (vid,))
@@ -1438,7 +1447,8 @@ def rate(vid: str, payload: dict = Body(default={})):
     with db() as c:
         if r:
             c.execute("insert into ratings(vid, rating, ts) values(?,?,?) "
-                      "on conflict(vid) do update set rating=excluded.rating, ts=excluded.ts", (vid, r, time.time()))
+                      "on conflict(vid) do update set rating=excluded.rating, ts=excluded.ts, src=null",  # now the user's own
+                      (vid, r, time.time()))
         else:
             c.execute("delete from ratings where vid=?", (vid,))
     return {"rating": r}
@@ -1785,7 +1795,7 @@ def discover():
             by_cid[e["channel_id"]].append(e)
     out = []
     for s in suggestions(st)[:SUGGEST_CHANNELS]:
-        vids = sorted(by_cid[s["cid"]], key=lambda e: (-e["upload"], e["published"] or ""), reverse=True)
+        vids = sorted(by_cid[s["cid"]], key=lambda e: (e["upload"], e["published"] or ""), reverse=True)  # its uploads first
         vids.sort(key=lambda e: e["vid"] in st.watched)
         name = s["name"] or (vids[0]["channel"] if vids else None)
         if not name:
@@ -2011,13 +2021,12 @@ def playlists_preview(c, st, lists):
     return out
 
 
-def import_playlists(c, lists):
-    """Add Takeout playlists, merging each into the playlist takeout_match() finds."""
-    key = has_key()
+def import_playlists(c, lists, dead):
+    """Add Takeout playlists, merging each into the playlist takeout_match() finds. dead: what learn_videos() said
+    YouTube would not describe, asked for by the caller before it wrote anything."""
     out = {"created": 0, "updated": 0, "videos": 0, "unavailable": 0, "pending": 0, "ids": []}
     # Without a key the videos not known yet are stored anyway; they stay out of sight until a later sync
     # (playlist page) fetches their details.
-    dead = learn_videos(c, [v for p in lists for v in p["vids"]]) if key else set()
     known = {r[0] for r in c.execute("select vid from videos")}
     for p in lists:
         vids = [v for v in p["vids"] if v not in dead]
@@ -2309,7 +2318,12 @@ def takeout_import(payload: dict = Body(...)):
     t = takeout_get(token)
     lists, likes = takeout_parts(t)
     out = {}
+    pick = {i for i in payload.get("playlists") or [] if isinstance(i, int)}
+    chosen = [p for i, p in enumerate(lists) if i in pick]
     with db() as c:
+        # YouTube first, before anything is written: a write holds the database locked until the end of the block
+        dead = learn_videos(c, [v for p in chosen for v in p["vids"]]) if chosen and has_key() else set()
+        c.commit()
         if payload.get("history") and t["history"]:
             before = c.execute("select count(*) from watched").fetchone()[0]
             c.executemany("insert or ignore into watched(vid, ts, src) values(?,?,'takeout')", t["history"].items())
@@ -2325,10 +2339,8 @@ def takeout_import(payload: dict = Body(...)):
         subs = [(cid, n) for cid, n in t["subs"].items() if cid in want]
         if subs:
             out["followed"] = follow_subs(c, subs)
-        pick = {i for i in payload.get("playlists") or [] if isinstance(i, int)}
-        chosen = [p for i, p in enumerate(lists) if i in pick]
         if chosen:
-            out["playlists"] = import_playlists(c, chosen)
+            out["playlists"] = import_playlists(c, chosen, dead)
     _takeout.pop(token, None)
     return out
 

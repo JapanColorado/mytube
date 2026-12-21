@@ -10,6 +10,7 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
@@ -122,7 +123,8 @@ object AutoDownloads {
         val keep = plan.optJSONArray("keep")?.let { a -> List(a.length()) { a.optString(it) }.toSet() }.orEmpty()
 
         for (vid in have.keys) {
-            if (vid !in want && vid !in keep && vid != Downloads.playing) Downloads.remove(vid)
+            // Downloads.isAuto again: Keep, or a download by hand, may have claimed it while the plan was being asked for
+            if (vid !in want && vid !in keep && vid != Downloads.playing && Downloads.isAuto(vid)) Downloads.remove(vid)
         }
 
         Downloads.autoError = null
@@ -145,18 +147,19 @@ object AutoDownloads {
 
     /** The runs, as the system starts them. */
     class Job : JobService() {
-        private val stops = ConcurrentHashMap<Int, Boolean>()
+        private val stops = ConcurrentHashMap<Int, AtomicBoolean>()  // each run's own flag: a re-scheduled id must stop the old run, not reset it
 
         override fun onStartJob(params: JobParameters): Boolean {
             val id = params.jobId
-            stops[id] = false
+            val flag = AtomicBoolean(false)
+            stops[id] = flag
             thread(name = "autodl") {
                 try {
                     Server.init(applicationContext, null)
                     Downloads.init(applicationContext)
-                    run(applicationContext) { stops[id] == true }
+                    run(applicationContext) { flag.get() }
                 } finally {
-                    stops.remove(id)
+                    stops.remove(id, flag)
                     jobFinished(params, false)
                 }
             }
@@ -164,7 +167,7 @@ object AutoDownloads {
         }
 
         override fun onStopJob(params: JobParameters): Boolean {
-            stops[params.jobId] = true
+            stops[params.jobId]?.set(true)
             return false  // the periodic run comes again anyway; a one-off one waits for the next opening
         }
     }
